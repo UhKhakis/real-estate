@@ -6,7 +6,8 @@
 (function () {
   const KEY = 'rental-deals-v1';
   const state = { homes: {}, meta: {}, mode: 'loading', error: '', user: '' };
-  let changed = () => {}, db = null, queue = Promise.resolve();
+  let changed = () => {}, db = null, queue = Promise.resolve(), unsaved = 0;
+  const WAITING = "You're offline or the connection is slow. Keep this page open and your changes will save when it's back.";
 
   const saveLocal = () => localStorage.setItem(KEY, JSON.stringify({ homes: state.homes, meta: state.meta }));
   const clean = o => JSON.parse(JSON.stringify(o));
@@ -110,16 +111,25 @@
       changed();
       return Promise.resolve();
     }
-    const job = queue.then(() => {
+    const send = () => {
       const ref = db.doc(kind + '/' + id);
       return body === null ? ref.delete() : ref.set(body);
-    });
-    queue = job.catch(() => {});
+    };
+    // Firestore keeps its own ordered queue, and shows a change at once even while offline.
+    const job = state.mode === 'account' ? send() : queue.then(send);
+    if (state.mode !== 'account') queue = job.catch(() => {});
+    unsaved++;
+    const slow = setTimeout(() => { state.error = WAITING; changed(); }, 5000);
+    const settle = () => {
+      clearTimeout(slow); unsaved--;
+      if (!unsaved && state.error === WAITING) { state.error = ''; changed(); }
+    };
+    job.then(settle, settle);
     return job.catch(() => { throw new Error("That change didn't save. Check your connection and try again."); });
   }
 
   window.Store = {
-    state, ready, signIn, signOut, resetPassword,
+    state, ready, unsaved: () => unsaved > 0, signIn, signOut, resetPassword,
     start(fn) {
       changed = fn;
       if (window.claude && window.claude.use) return openShared();

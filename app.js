@@ -439,7 +439,7 @@
   });
 
   addEventListener('hashchange', route);
-  addEventListener('beforeunload', e => { if (ui.dirty && !window.claude) e.preventDefault(); });
+  addEventListener('beforeunload', e => { if ((ui.dirty || Store.unsaved()) && !window.claude) e.preventDefault(); });
   let width = innerWidth;
   addEventListener('resize', () => { if (innerWidth !== width) { width = innerWidth; if (ui.view === 'homes') plot(); } });
 
