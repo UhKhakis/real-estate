@@ -5,5 +5,18 @@ service cloud.firestore {
     match /users/{uid}/{document=**} {
       allow read, write: if request.auth != null && request.auth.uid == uid;
     }
+
+    // The weekly scan signs in as its own account, listed by the owner under access/.
+    // It can read which areas to scan and hand in results. It can't see homes or offers.
+    function isScan(uid) {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/users/$(uid)/access/$(request.auth.uid));
+    }
+    match /users/{uid}/meta/scan {
+      allow get: if isScan(uid);
+    }
+    match /users/{uid}/scans/latest {
+      allow get, create, update: if isScan(uid);
+    }
   }
 }

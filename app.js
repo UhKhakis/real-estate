@@ -34,7 +34,7 @@
   // ---- state that belongs to this visit ----
   const blank = () => ({ city: 'Bryan', stage: 'Watching' });
   let ui = { view: '', q: '', result: '', stage: '', sort: 'cash', shown: 25, draft: blank(), draftId: null, dirty: false, touched: {}, stepHome: '' };
-  let toastTimer;
+  let toastTimer, merging = '';
   window.claude?.hot?.snapshot?.(() => ({ ui }));
 
   function toast(text, undo) {
@@ -87,14 +87,14 @@
       ${o ? `<div><div class="big">${cash(o.cashFlow)}<span class="small"> /mo at your offer</span></div>
         <span class="small">${o.cashFlow >= o.target ? 'Clears your target' : 'Under your target'}${o.badYear < 0 ? `, ${money(o.badYear)} in a bad year` : ''}</span></div>` : '<p>Add a price and rent to score this home.</p>'}
       <label>Your offer<input class="fill" type="number" inputmode="numeric" min="0" step="500" data-act="offer" value="${esc(h.offer ?? h.price)}"></label>
-      <dl><dt>Asking</dt><dd>${h.price ? money(h.price) : 'Not set'}</dd>${o ? `<dt>${below < 0 ? 'Above' : 'Below'} asking</dt><dd>${pct(Math.abs(below), 0)}</dd><dt>At asking price</dt><dd>${cash(r.cashFlow)}</dd><dt>Most you can pay</dt><dd>${money(o.walkAway)}</dd><dt>Cash to close</dt><dd>${money(o.cashToClose)}</dd>` : ''}</dl>
+      <dl><dt>Asking</dt><dd>${h.price ? money(h.price) : 'Not set'}${h.priceWas > h.price ? ` <small>was ${money(h.priceWas)}</small>` : ''}</dd>${o ? `<dt>${below < 0 ? 'Above' : 'Below'} asking</dt><dd>${pct(Math.abs(below), 0)}</dd><dt>At asking price</dt><dd>${cash(r.cashFlow)}</dd><dt>Most you can pay</dt><dd>${money(o.walkAway)}</dd><dt>Cash to close</dt><dd>${money(o.cashToClose)}</dd>` : ''}</dl>
       <div class="row" style="margin-top:auto"><select aria-label="Stage for ${esc(h.address)}" data-act="stage" style="flex:1 1 130px;width:auto">${options(STAGES, stageOf(h))}</select>${listing(h)}</div></article>`;
   }
 
   function listTools() {
     const all = homes(), count = s => all.filter(h => stageOf(h) === s).length, fresh = all.filter(h => h.isNew).length;
     const b = (key, label, n) => `<button data-act="filter-stage" data-key="${key}" aria-pressed="${ui.stage === key}">${label} ${n}</button>`;
-    return `<div class="stages">${b('', 'All active', all.length - count('Passed'))}${fresh ? b('new', 'New from scan', fresh) : ''}${STAGES.map(s => b(s, s, count(s))).join('')}</div>
+    return `<div class="stages">${b('', 'All active', all.length - count('Passed'))}${fresh ? b('new', 'New and price cuts', fresh) : ''}${STAGES.map(s => b(s, s, count(s))).join('')}</div>
       <div class="row"><label>Search<input id="q" type="search" placeholder="Address, ZIP, type or note" value="${esc(ui.q)}"></label>
       <label>Result<select id="f-result"><option value="">Any result</option>${Object.entries(RESULTS).map(([k, v]) => `<option value="${k}"${ui.result === k ? ' selected' : ''}>${v[1]}</option>`).join('')}</select></label>
       <label>Sort by<select id="f-sort">${[['cash', 'Best cash flow'], ['off', 'Smallest discount needed'], ['price', 'Lowest price'], ['rent', 'Highest rent'], ['recent', 'Newest added']].map(([k, t]) => `<option value="${k}"${ui.sort === k ? ' selected' : ''}>${t}</option>`).join('')}</select></label></div>`;
@@ -105,8 +105,8 @@
     if (!rows.length) return '<p style="margin-top:20px">No homes match. Clear the search or pick another stage.</p>';
     return `<table id="homes-table" style="margin-top:14px"><thead><tr><th>Home</th><th class="n">Asking</th><th class="n">Rent</th><th class="n">Cash flow</th><th class="n">Most you can pay for ${signed(a.target)}</th><th>Result at asking</th><th>Stage</th></tr></thead><tbody>
       ${rows.slice(0, ui.shown).map(({ h, r, result, off }) => `<tr data-id="${esc(h.id)}">
-        <td class="full"><div style="display:flex;gap:4px"><button class="star" data-act="star" aria-pressed="${!!h.star}" aria-label="Shortlist ${esc(h.address)}">${h.star ? '★' : '☆'}</button><div style="padding-top:8px"><button class="name" data-act="open">${esc(h.address)}</button> ${h.isNew ? '<span class="tag">New</span>' : ''}<br><small>${esc(where(h))} · ${esc(facts(h))}<br>${esc(h.status || '')}</small> ${listing(h)}</div></div></td>
-        <td class="n" data-l="Asking">${h.price ? money(h.price) : '–'}</td><td class="n" data-l="Rent">${h.rent ? money(h.rent) : '–'}</td>
+        <td class="full"><div style="display:flex;gap:4px"><button class="star" data-act="star" aria-pressed="${!!h.star}" aria-label="Shortlist ${esc(h.address)}">${h.star ? '★' : '☆'}</button><div style="padding-top:8px"><button class="name" data-act="open">${esc(h.address)}</button> ${h.isNew ? `<span class="tag">${h.priceWas > h.price ? 'Price cut' : 'New'}</span>` : ''}<br><small>${esc(where(h))} · ${esc(facts(h))}<br>${esc(h.status || '')}</small> ${listing(h)}</div></div></td>
+        <td class="n" data-l="Asking">${h.price ? money(h.price) : '–'}${h.priceWas > h.price ? `<br><small>was ${money(h.priceWas)}</small>` : ''}</td><td class="n" data-l="Rent">${h.rent ? money(h.rent) : '–'}</td>
         <td class="n" data-l="Cash flow"><b>${r ? cash(r.cashFlow) : '–'}</b></td>
         <td class="n" data-l="Most you can pay">${r ? `${money(r.walkAway)}<br><small>${off > 0 ? pct(off, 0) + ' off' : 'at or above asking'}</small>` : '–'}</td>
         <td data-l="Result">${chip(result)}</td>
@@ -202,15 +202,32 @@
 
   // ---- Weekly scan ----
   const scan = () => ({ areas: [], maxPrice: '', minBeds: '', types: [], ...S.meta.scan });
+  let shownKey = '';
+  function mergeLatest() {
+    const latest = S.scans.latest;
+    if (!Store.ready() || S.mode === 'local' || !latest?.ranAt || latest.ranAt === S.meta.scanState?.ranAt || latest.ranAt === merging) return;
+    merging = latest.ranAt;
+    let data; try { data = JSON.parse(latest.json); } catch (e) { return; }
+    const m = ScanMerge.mergeScan(S.homes, data, assumptions());
+    attempt(Promise.all(Object.entries(m.changes).map(([id, h]) => Store.saveHome(id, h)))
+      .then(() => Store.saveMeta('scanState', { ranAt: latest.ranAt, date: data.date, checked: m.checked, added: m.added, cuts: m.cuts })),
+    m.added || m.cuts ? `Weekly scan: ${m.added} new, ${m.cuts} price ${m.cuts === 1 ? 'cut' : 'cuts'}.` : '');
+  }
+  function scanKeyPanel() {
+    if (S.mode !== 'account') return '';
+    if (shownKey) return `<h2>Your scan key</h2><p>Copy this now. It won't be shown again. Save it as an environment variable named <b>RENTAL_SCAN_KEY</b> in your Claude project's environment settings.</p><div class="row"><input id="scan-key" readonly value="${esc(shownKey)}" aria-label="Scan key" style="flex:1 1 260px;width:auto"><button class="primary" data-act="copy-key">Copy key</button></div>`;
+    const k = S.meta.scanKey;
+    return `<h2>Scan key</h2><p>${k ? `Created ${esc(k.created)}. A new key replaces it.` : 'The scan needs a key to read these areas and send back listings. The key can\'t open your homes or offers.'}</p><button data-act="make-key"${k ? '' : ' class="primary"'}>${k ? 'Replace key' : 'Create scan key'}</button>`;
+  }
   function scanView() {
-    const s = scan(), fresh = homes().filter(h => h.isNew).length;
-    return `<h1>Weekly scan</h1><p>Claude checks new listings in these areas, runs each one through your model and adds what it finds to your homes.</p>
+    const s = scan(), fresh = homes().filter(h => h.isNew).length, last = S.meta.scanState;
+    return `<h1>Weekly scan</h1><p>Claude checks new listings in these areas, runs each one through your model, and adds the ones that clear your target or would with 20% or less off. It also updates prices on homes you've saved.</p>
       ${S.mode === 'local' ? '<p class="empty">These areas are saved only in this browser, so the scan can\'t read them.</p>' : ''}
-      <p class="small">${s.lastRun ? `Last scan: ${esc(s.lastRun)}. ${esc(s.lastSummary || '')}` : 'No scan has run yet.'}${fresh ? ` <a href="#homes">${fresh} new to review</a>` : ''}</p>
+      <p class="small">${last ? `Last scan ${esc(last.date)}: ${last.checked} listings checked, ${last.added} added, ${last.cuts} price ${last.cuts === 1 ? 'cut' : 'cuts'}.` : 'No scan has run yet.'}${fresh ? ` <a href="#homes">${fresh} new to review</a>` : ''}</p>
       <h2>Areas to scan</h2><div class="areas">${s.areas.map(a => `<div class="area" data-area="${esc(a.id)}"><input type="checkbox" data-act="area-on"${a.on ? ' checked' : ''} aria-label="Scan ${esc(a.name)}"><input class="fill" data-act="area-name" value="${esc(a.name)}" aria-label="City or neighborhood"><input class="fill z" data-act="area-zip" value="${esc(a.zip || '')}" placeholder="ZIP (optional)" aria-label="ZIP for ${esc(a.name)}"><button data-act="area-del" aria-label="Remove ${esc(a.name)}">Remove</button></div>`).join('') || '<p>No areas yet. Add a city, ZIP or neighborhood.</p>'}</div>
       <form id="area-form" class="row"><label>City or neighborhood<input class="fill" id="area-name" required placeholder="Navasota"></label><label>ZIP (optional)<input class="fill" id="area-zip" inputmode="numeric" placeholder="77868"></label><button class="primary" style="align-self:flex-end">Add area</button></form>
       <h2>What to look for</h2><div class="fields"><label>Highest asking price ($)<input class="fill" id="scan-max" type="number" min="0" step="5000" data-act="scan-set" data-key="maxPrice" value="${esc(s.maxPrice)}" placeholder="No limit"></label><label>Fewest bedrooms<input class="fill" id="scan-beds" type="number" min="0" data-act="scan-set" data-key="minBeds" value="${esc(s.minBeds)}" placeholder="Any"></label></div>
-      <div class="row">${SCAN_TYPES.map(t => `<label class="row" style="flex:none;min-height:44px;gap:8px"><input type="checkbox" style="margin:0" data-act="scan-type" value="${t}"${s.types.includes(t) ? ' checked' : ''}>${t}</label>`).join('')}</div>`;
+      <div class="row">${SCAN_TYPES.map(t => `<label class="row" style="flex:none;min-height:44px;gap:8px"><input type="checkbox" style="margin:0" data-act="scan-type" value="${t}"${s.types.includes(t) ? ' checked' : ''}>${t}</label>`).join('')}</div>${scanKeyPanel()}`;
   }
 
   // ---- Portfolio ----
@@ -303,7 +320,7 @@
   }
   // New data arrived. Don't rebuild a form someone is typing in.
   function onData() {
-    notice();
+    notice(); mergeLatest();
     document.body.classList.toggle('signed-out', S.mode === 'signin');
     if (S.mode === 'signin') { if (!$('#login')) $('#view').innerHTML = loginView(); return; }
     if (S.mode === 'loading' && !Object.keys(S.homes).length) { $('#view').innerHTML = '<p class="empty">Loading your homes…</p>'; return; }
@@ -372,6 +389,8 @@
     if (act === 'reset') { const before = S.meta.assumptions || {}; attempt(Store.saveMeta('assumptions', {}).then(draw), 'Assumptions reset.', () => attempt(Store.saveMeta('assumptions', before).then(draw))); }
     if (act === 'backup') saveFile(`rental-deals-backup-${today()}.json`, JSON.stringify({ homes: S.homes, meta: S.meta }, null, 1));
     if (act === 'csv') saveFile(`rental-homes-${today()}.csv`, csv());
+    if (act === 'copy-key') { $('#scan-key').select(); navigator.clipboard.writeText(shownKey).then(() => toast('Key copied.'), () => toast('Press Ctrl+C or Cmd+C to copy.')); }
+    if (act === 'make-key') { b.disabled = true; attempt(Store.createScanKey().then(k => { shownKey = k; if (ui.view === 'scan') draw(); }).finally(() => { b.disabled = false; })); }
     if (act === 'signout') Store.signOut();
     if (act === 'reset-mine') attempt(Store.resetPassword(S.user), 'Check your email for a link to set a new password.');
     if (act === 'forgot') {

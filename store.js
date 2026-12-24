@@ -5,7 +5,7 @@
 // All three keep the same shape: homes = {id: home}, meta = {assumptions, checklist, scan, goal}.
 (function () {
   const KEY = 'rental-deals-v1';
-  const state = { homes: {}, meta: {}, mode: 'loading', error: '', user: '' };
+  const state = { homes: {}, meta: {}, scans: {}, mode: 'loading', error: '', user: '' };
   let changed = () => {}, db = null, queue = Promise.resolve(), unsaved = 0;
   const WAITING = "You're offline or the connection is slow. Keep this page open and your changes will save when it's back.";
 
@@ -33,7 +33,7 @@
   }
 
   function listenAll(mode) {
-    const got = { homes: false, meta: false };
+    const got = { homes: false, meta: false, scans: false };
     const timer = setTimeout(() => {
       state.error = "Your saved homes haven't loaded yet. Check your connection. This page keeps trying.";
       changed();
@@ -41,25 +41,25 @@
     const listen = name => db.collection(name).limit(1000).onSnapshot(snap => {
       state[name] = Object.fromEntries(snap.docs.map(d => [d.id, d.data()]));
       if (!snap.metadata.fromCache) got[name] = true;
-      if (got.homes && got.meta) { clearTimeout(timer); state.mode = mode; state.error = ''; }
+      if (got.homes && got.meta && got.scans) { clearTimeout(timer); state.mode = mode; state.error = ''; }
       changed();
     }, e => {
       clearTimeout(timer); state.mode = 'error';
       state.error = 'The connection to your saved homes was lost. Reopen the page to keep editing.';
       changed();
     });
-    listen('homes'); listen('meta');
+    listen('homes'); listen('meta'); listen('scans');
   }
 
   // ---- Firebase: a real login, and a database only the signed-in owner can read ----
   const SDK = 'https://www.gstatic.com/firebasejs/13.4.0/firebase-';
-  let auth = null, A = null;
+  let auth = null, A = null, newScanKey = null;
 
   async function openFirebase(config) {
-    let F, app;
+    let F, app, appSdk;
     try {
-      const [appSdk, authSdk, dbSdk] = await Promise.all(['app', 'auth', 'firestore'].map(n => import(`${SDK}${n}.js`)));
-      A = authSdk; F = dbSdk;
+      const [a, authSdk, dbSdk] = await Promise.all(['app', 'auth', 'firestore'].map(n => import(`${SDK}${n}.js`)));
+      appSdk = a; A = authSdk; F = dbSdk;
       app = appSdk.initializeApp(config);
     } catch (e) {
       state.mode = 'error'; state.error = "The sign-in service couldn't load. Check your connection or ad blocker, then reload.";
@@ -83,6 +83,23 @@
       db = {
         collection: name => ({ limit: () => ({ onSnapshot: (next, fail) => F.onSnapshot(F.collection(store, at(name)), { includeMetadataChanges: true }, next, fail) }) }),
         doc: path => { const ref = F.doc(store, at(path)); return { set: v => F.setDoc(ref, v), delete: () => F.deleteDoc(ref) }; },
+      };
+      newScanKey = async () => {
+        // A second app instance creates the scan's account without signing you out.
+        const side = appSdk.initializeApp(config, 'scan-' + Date.now()), sideAuth = A.initializeAuth(side, { persistence: A.inMemoryPersistence });
+        if (window.FIREBASE_EMULATOR) A.connectAuthEmulator(sideAuth, 'http://127.0.0.1:9099', { disableWarnings: true });
+        const rand = n => [...crypto.getRandomValues(new Uint8Array(n))].map(b => b.toString(16).padStart(2, '0')).join('');
+        const e = `scan-${rand(6)}@${config.projectId}.firebaseapp.com`, p = rand(24);
+        let made;
+        try { made = await A.createUserWithEmailAndPassword(sideAuth, e, p); }
+        catch (err) { throw new Error(/admin-restricted|operation-not-allowed/.test(err.code) ? 'Sign-ups are off in Firebase. Turn them on, create the key, then turn them off again.' : "The scan key couldn't be created. Check your connection and try again."); }
+        const old = state.meta.scanKey?.uid;
+        try {
+          await F.setDoc(F.doc(store, at('access/' + made.user.uid)), { created: Date.now() });
+          await F.setDoc(F.doc(store, at('meta/scanKey')), { uid: made.user.uid, created: new Date().toLocaleDateString('en-CA') });
+          if (old) await F.deleteDoc(F.doc(store, at('access/' + old)));
+        } finally { appSdk.deleteApp(side); }
+        return btoa(JSON.stringify({ o: user.uid, e, p }));
       };
       listenAll('account');
     });
@@ -129,7 +146,7 @@
   }
 
   window.Store = {
-    state, ready, unsaved: () => unsaved > 0, signIn, signOut, resetPassword,
+    state, ready, unsaved: () => unsaved > 0, signIn, signOut, resetPassword, createScanKey: () => newScanKey(),
     start(fn) {
       changed = fn;
       if (window.claude && window.claude.use) return openShared();
