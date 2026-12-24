@@ -1,0 +1,6 @@
+# Deal data never goes in this repo. Back it up from the Assumptions page instead.
+*.xlsx
+*.csv
+data/
+rental-deals-backup*.json
+node_modules/

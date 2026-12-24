@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Rental deal dashboard</title>
+<meta name="claude:search" content="A rental property deal dashboard. Save homes with listing links, see monthly cash flow at asking and at your offer, the most you can pay, a closing checklist, weekly scan areas and a portfolio tracker. White page with a yellow key figure, a dot chart of homes and a filterable table. Also: rental property calculator, real estate investment tracker, deal pipeline.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700;800&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <a class="brand" href="#homes">Rental deals</a>
+  <nav aria-label="Sections">
+    <a href="#homes">Homes</a><a href="#calculator">Calculator</a><a href="#steps">Steps to close</a><a href="#scan">Weekly scan</a><a href="#portfolio">Portfolio</a><a href="#assumptions">Assumptions</a>
+  </nav>
+</header>
+<p id="notice" role="status" hidden></p>
+<main id="view"><p class="empty">Loading your homes…</p></main>
+<div id="toast" role="status" hidden></div>
+<div id="tip" hidden></div>
+<script src="model.js"></script>
+<script src="config.js"></script>
+<script src="store.js"></script>
+<script src="steps.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

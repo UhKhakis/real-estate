@@ -1,0 +1,448 @@
+(function () {
+  const M = Model, S = Store.state;
+  const $ = (q, el = document) => el.querySelector(q);
+  const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const money = n => (n < 0 ? '-$' : '$') + Math.abs(Math.round(n)).toLocaleString('en-US');
+  const signed = n => (Math.round(n) > 0 ? '+' : '') + money(n);
+  const pct = (n, d = 1) => (n * 100).toFixed(d) + '%';
+  const cash = n => `<span class="${Math.round(n) < 0 ? 'neg' : ''}">${signed(n)}</span>`;
+  const today = () => new Date().toLocaleDateString('en-CA');
+  const newId = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+
+  const STAGES = ['Scanned', 'Watching', 'Toured', 'Offered', 'Under contract', 'Owned', 'Passed'];
+  const CITIES = ['Bryan', 'College Station', 'Other Brazos County'];
+  const RESULTS = { pass: ['●', 'Clears target', 'pass'], near: ['◆', 'Within 20% off', 'near'], thin: ['○', 'Positive, under target', 'rest'], loss: ['▽', 'Loses money', 'rest'], unscored: ['–', 'Not scored', 'rest'] };
+  const SCAN_TYPES = ['House', 'Duplex', 'Triplex or fourplex', 'Condo or townhome', 'Manufactured'];
+
+  const assumptions = () => ({ ...M.DEFAULTS, ...S.meta.assumptions });
+  const homes = () => Object.entries(S.homes).map(([id, h]) => ({ id, ...h }));
+  const strip = ({ id, ...h }) => h;
+  const stageOf = h => STAGES.includes(h.stage) ? h.stage : 'Scanned';
+  const where = h => [h.city, h.zip].filter(Boolean).join(' ');
+  const facts = h => [h.type, h.beds, h.sqft && Number(h.sqft).toLocaleString('en-US') + ' sq ft', h.year && 'built ' + h.year].filter(Boolean).join(' · ');
+  function listing(h) {
+    if (/^https:\/\//.test(h.link || '')) {
+      const zillow = /^https:\/\/(www\.)?zillow\.com\//.test(h.link);
+      return `<a href="${esc(h.link)}" target="_blank" rel="noopener noreferrer">${zillow ? 'Zillow' : 'Listing'}</a>`;
+    }
+    const q = `${h.address || ''} ${h.city || ''} TX ${h.zip || ''}`.trim().replace(/[#&/]/g, ' ').replace(/\s+/g, '-');
+    return `<a href="https://www.zillow.com/homes/${encodeURIComponent(q)}_rb/" target="_blank" rel="noopener noreferrer">Search Zillow</a>`;
+  }
+  const chip = k => { const [i, t, c] = RESULTS[k]; return `<span class="chip"><span aria-hidden="true" style="color:var(--${c});margin-right:6px">${i}</span>${t}</span>`; };
+  const options = (list, on) => list.map(o => `<option${o === on ? ' selected' : ''}>${esc(o)}</option>`).join('');
+
+  // ---- state that belongs to this visit ----
+  const blank = () => ({ city: 'Bryan', stage: 'Watching' });
+  let ui = { view: '', q: '', result: '', stage: '', sort: 'cash', shown: 25, draft: blank(), draftId: null, dirty: false, touched: {}, stepHome: '' };
+  let toastTimer;
+  window.claude?.hot?.snapshot?.(() => ({ ui }));
+
+  function toast(text, undo) {
+    const t = $('#toast');
+    t.innerHTML = `<span>${esc(text)}</span>${undo ? '<button>Undo</button>' : ''}`;
+    t.hidden = false;
+    if (undo) $('button', t).onclick = () => { t.hidden = true; undo(); };
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, undo ? 9000 : 3500);
+  }
+  const attempt = (job, ok, undo) => job.then(() => ok && toast(ok, undo), e => toast(e.message));
+  const patchHome = (id, fields, ok) => attempt(Store.saveHome(id, { ...S.homes[id], ...fields }), ok);
+
+  // ---- Homes ----
+  function scored() {
+    const a = assumptions();
+    return homes().map(h => ({ h, ...M.score(h, a) }));
+  }
+
+  function filtered(list) {
+    const words = ui.q.toLowerCase().split(/\s+/).filter(Boolean);
+    const out = list.filter(({ h, result }) =>
+      words.every(w => `${h.address} ${where(h)} ${h.type} ${h.notes || ''}`.toLowerCase().includes(w)) &&
+      (!ui.result || result === ui.result) &&
+      (ui.stage === 'new' ? h.isNew : ui.stage ? stageOf(h) === ui.stage : stageOf(h) !== 'Passed'));
+    const low = -Infinity, by = {
+      cash: x => x.r ? -x.r.cashFlow : Infinity, off: x => x.off ?? Infinity,
+      price: x => M.num(x.h.price, Infinity), rent: x => -M.num(x.h.rent, low), recent: x => -(Date.parse(x.h.added) || 0),
+    }[ui.sort];
+    return out.sort((x, y) => { const a = by(x), b = by(y); return a === b ? String(x.h.address).localeCompare(String(y.h.address)) : a - b; });
+  }
+
+  function homesView() {
+    const list = scored(), can = list.filter(x => x.r && stageOf(x.h) !== 'Passed'), target = assumptions().target;
+    if (!list.length) return `<h1>Save your first home</h1><div class="empty"><p>Paste a listing link, price and rent, and you'll see the monthly cash flow and the most you can pay.</p>
+      <div class="row"><button class="primary" data-act="new">Add a home</button><a class="btn" href="#assumptions">${'Restore a backup'}</a></div></div>`;
+    const pass = can.filter(x => x.result === 'pass').length;
+    const stars = list.filter(x => x.h.star).sort((a, b) => (a.h.rank ?? 99) - (b.h.rank ?? 99));
+    return `<h1><mark>${pass} of ${can.length}</mark> homes clear${pass === 1 ? 's' : ''} ${money(target)} a month at asking</h1>
+      <div class="row"><button class="primary" data-act="new">Add a home</button></div>
+      <div id="plot"></div>
+      <h2>Shortlist</h2><p class="sub">Offers are yours to change. Everything else recalculates.</p>
+      ${stars.length ? `<div class="cards">${stars.map(card).join('')}</div>` : '<p>Star a home below to keep it here with its offer price.</p>'}
+      <h2>All homes</h2><div id="list-tools"></div><div id="homes-list"></div>`;
+  }
+
+  function card({ h, r }) {
+    const offer = M.num(h.offer, M.num(h.price)), o = M.canScore(h) ? M.analyze(h, assumptions(), offer) : null;
+    const below = o && h.price > 0 ? 1 - offer / h.price : 0;
+    return `<article class="card" data-id="${esc(h.id)}"><div><h3><button data-act="open">${esc(h.address)}</button></h3><small>${esc(where(h))} · ${esc(facts(h))}</small></div>
+      ${o ? `<div><div class="big">${cash(o.cashFlow)}<span class="small"> /mo at your offer</span></div>
+        <span class="small">${o.cashFlow >= o.target ? 'Clears your target' : 'Under your target'}${o.badYear < 0 ? `, ${money(o.badYear)} in a bad year` : ''}</span></div>` : '<p>Add a price and rent to score this home.</p>'}
+      <label>Your offer<input class="fill" type="number" inputmode="numeric" min="0" step="500" data-act="offer" value="${esc(h.offer ?? h.price)}"></label>
+      <dl><dt>Asking</dt><dd>${h.price ? money(h.price) : 'Not set'}</dd>${o ? `<dt>${below < 0 ? 'Above' : 'Below'} asking</dt><dd>${pct(Math.abs(below), 0)}</dd><dt>At asking price</dt><dd>${cash(r.cashFlow)}</dd><dt>Most you can pay</dt><dd>${money(o.walkAway)}</dd><dt>Cash to close</dt><dd>${money(o.cashToClose)}</dd>` : ''}</dl>
+      <div class="row" style="margin-top:auto"><select aria-label="Stage for ${esc(h.address)}" data-act="stage" style="flex:1 1 130px;width:auto">${options(STAGES, stageOf(h))}</select>${listing(h)}</div></article>`;
+  }
+
+  function listTools() {
+    const all = homes(), count = s => all.filter(h => stageOf(h) === s).length, fresh = all.filter(h => h.isNew).length;
+    const b = (key, label, n) => `<button data-act="filter-stage" data-key="${key}" aria-pressed="${ui.stage === key}">${label} ${n}</button>`;
+    return `<div class="stages">${b('', 'All active', all.length - count('Passed'))}${fresh ? b('new', 'New from scan', fresh) : ''}${STAGES.map(s => b(s, s, count(s))).join('')}</div>
+      <div class="row"><label>Search<input id="q" type="search" placeholder="Address, ZIP, type or note" value="${esc(ui.q)}"></label>
+      <label>Result<select id="f-result"><option value="">Any result</option>${Object.entries(RESULTS).map(([k, v]) => `<option value="${k}"${ui.result === k ? ' selected' : ''}>${v[1]}</option>`).join('')}</select></label>
+      <label>Sort by<select id="f-sort">${[['cash', 'Best cash flow'], ['off', 'Smallest discount needed'], ['price', 'Lowest price'], ['rent', 'Highest rent'], ['recent', 'Newest added']].map(([k, t]) => `<option value="${k}"${ui.sort === k ? ' selected' : ''}>${t}</option>`).join('')}</select></label></div>`;
+  }
+
+  function listRows() {
+    const rows = filtered(scored()), a = assumptions();
+    if (!rows.length) return '<p style="margin-top:20px">No homes match. Clear the search or pick another stage.</p>';
+    return `<table id="homes-table" style="margin-top:14px"><thead><tr><th>Home</th><th class="n">Asking</th><th class="n">Rent</th><th class="n">Cash flow</th><th class="n">Most you can pay for ${signed(a.target)}</th><th>Result at asking</th><th>Stage</th></tr></thead><tbody>
+      ${rows.slice(0, ui.shown).map(({ h, r, result, off }) => `<tr data-id="${esc(h.id)}">
+        <td class="full"><div style="display:flex;gap:4px"><button class="star" data-act="star" aria-pressed="${!!h.star}" aria-label="Shortlist ${esc(h.address)}">${h.star ? '★' : '☆'}</button><div style="padding-top:8px"><button class="name" data-act="open">${esc(h.address)}</button> ${h.isNew ? '<span class="tag">New</span>' : ''}<br><small>${esc(where(h))} · ${esc(facts(h))}<br>${esc(h.status || '')}</small> ${listing(h)}</div></div></td>
+        <td class="n" data-l="Asking">${h.price ? money(h.price) : '–'}</td><td class="n" data-l="Rent">${h.rent ? money(h.rent) : '–'}</td>
+        <td class="n" data-l="Cash flow"><b>${r ? cash(r.cashFlow) : '–'}</b></td>
+        <td class="n" data-l="Most you can pay">${r ? `${money(r.walkAway)}<br><small>${off > 0 ? pct(off, 0) + ' off' : 'at or above asking'}</small>` : '–'}</td>
+        <td data-l="Result">${chip(result)}</td>
+        <td data-l="Stage"><select aria-label="Stage for ${esc(h.address)}" data-act="stage">${options(STAGES, stageOf(h))}</select></td></tr>`).join('')}</tbody></table>
+      <div class="row" style="margin-top:14px"><span class="small">Showing ${Math.min(ui.shown, rows.length)} of ${rows.length}</span>${rows.length > ui.shown ? '<button data-act="more">Show 25 more</button>' : ''}</div>`;
+  }
+
+  // Each dot is a home: cash flow at asking across, asking price up.
+  function plot() {
+    const el = $('#plot'); if (!el) return;
+    const FLOOR = -700, target = assumptions().target;
+    const all = scored().filter(x => x.r && stageOf(x.h) !== 'Passed'), pts = all.filter(x => x.r.cashFlow >= FLOOR);
+    if (!pts.length) { el.innerHTML = ''; return; }
+    const W = el.clientWidth, H = W < 600 ? 280 : 340, L = 46, R = 14, T = 30, B = 42;
+    const xmax = Math.max(target + 100, ...pts.map(p => p.r.cashFlow + 60)), xmin = Math.min(-100, ...pts.map(p => p.r.cashFlow - 30));
+    const ymax = Math.ceil(Math.max(...pts.map(p => p.h.price)) / 100000) * 100000;
+    const x = v => L + (v - xmin) / (xmax - xmin) * (W - L - R), y = v => T + (1 - v / ymax) * (H - T - B);
+    const step = W < 600 ? 300 : 200, xt = [], yt = [];
+    for (let v = Math.ceil(xmin / step) * step; x(v) <= W - R - 16; v += step) xt.push(v);
+    for (let v = 0; v <= ymax; v += ymax > 400000 ? 200000 : 100000) yt.push(v);
+    const colour = { pass: 'pass', near: 'near' }, order = { pass: 2, near: 1 };
+    pts.sort((a, b) => (order[a.result] || 0) - (order[b.result] || 0));
+    const mark = p => { const X = x(p.r.cashFlow), Y = y(p.h.price); return `<circle data-id="${esc(p.h.id)}" cx="${X}" cy="${Y}" r="${p.result === 'pass' || p.result === 'near' ? 7 : 5}" fill="var(--${colour[p.result] || 'rest'})"/>`; };
+    const hidden = all.length - pts.length;
+    el.innerHTML = `<svg height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Homes by monthly cash flow at asking price and by asking price. The table below lists the same homes.">
+      ${yt.map(v => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${v ? `$${v / 1000}K` : '$0'}</text>`).join('')}
+      ${xt.map(v => `<text x="${x(v)}" y="${H - B + 19}" text-anchor="middle">${v === 0 ? '$0' : signed(v)}</text>`).join('')}
+      <rect x="${x(target)}" y="${T}" width="${W - R - x(target)}" height="${H - T - B}" fill="var(--slab)" opacity=".28"/>
+      <line x1="${x(target)}" x2="${x(target)}" y1="${T}" y2="${H - B}" stroke="var(--ink)" stroke-width="2"/>
+      <text class="strong" x="${W - R}" y="${T - 10}" text-anchor="end">Your ${signed(target)} target</text>
+      <text x="${L}" y="${T - 10}">Asking price</text><text x="${W - R}" y="${H - 4}" text-anchor="end">Monthly cash flow at asking</text>
+      ${pts.map(mark).join('')}</svg>
+      <div class="legend"><span><i class="dot" style="background:var(--pass)"></i>Clears target</span><span><i class="dot" style="background:var(--near)"></i>Works within 20% off</span><span><i class="dot" style="background:var(--rest)"></i>Everything else</span>${hidden ? `<span>${hidden} losing more than $700 a month ${hidden === 1 ? 'is' : 'are'} not drawn</span>` : ''}</div>`;
+  }
+
+  // ---- Calculator ----
+  const F = (key, label, opts = {}) => {
+    const def = opts.def, v = ui.draft[key];
+    return `<label${opts.wide ? ' class="wide"' : ''}>${label}<input class="fill" id="d-${key}" data-field="${key}" ${opts.text ? `type="${opts.text}"` : 'type="number" inputmode="decimal" min="0" step="any"'} value="${esc(v ?? '')}"${def !== undefined ? ` placeholder="${esc(def)}"` : ''}>${opts.hint ? `<small>${opts.hint}</small>` : ''}</label>`;
+  };
+
+  function calculatorView() {
+    const h = ui.draft, a = assumptions();
+    return `<h1>${ui.draftId ? esc(h.address || 'Saved home') : 'What can you pay?'}</h1>
+      <p class="sub">Yellow fields are yours to fill in. Results update as you type.</p>
+      <div class="calc"><div>
+        <div class="fields">${F('address', 'Address', { text: 'text', wide: true })}
+          ${F('link', 'Zillow or listing link', { text: 'url', wide: true, hint: 'Paste the page address. It must start with https://' })}
+          <label>Location<select class="fill" id="d-city" data-field="city">${options(CITIES, h.city)}</select><small>Sets the property tax rate</small></label>${F('zip', 'ZIP', { text: 'text' })}
+          ${F('price', 'Asking price ($)')}${F('offer', 'Your offer ($)', { hint: 'Blank uses the asking price' })}${F('rent', 'Total rent per month ($)', { hint: 'All units together' })}
+          ${F('sqft', 'Square feet', { hint: 'Sets the insurance estimate' })}${F('hoa', 'HOA per month ($)', { def: 0 })}${F('makeReady', 'Repairs before renting ($)', { def: a.makeReady })}</div>
+        <details${M.OVERRIDES.some(k => k !== 'makeReady' && k !== 'repairsPct' && M.has(h[k])) ? ' open' : ''}><summary>Loan and cost settings for this home</summary><p class="small">Blank fields use your Assumptions page, shown in grey.</p>
+          <div class="fields">${F('downPct', 'Down payment (%)', { def: a.downPct })}${F('rate', 'Interest rate (%)', { def: a.rate })}${F('pointsPct', 'Loan points (%)', { def: a.pointsPct })}${F('closingPct', 'Closing costs (%)', { def: a.closingPct })}
+          ${F('vacancyPct', 'Vacancy (% of rent)', { def: a.vacancyPct })}${F('repairsPct', 'Repairs (% of rent)', { def: a.repairsPct, hint: 'Older homes: 8-10' })}${F('capexPct', 'Big-item reserve (% of rent)', { def: a.capexPct, hint: 'Roof, HVAC, water heater' })}${F('mgmtPct', 'Property manager (%)', { def: a.mgmtPct, hint: 'Try 10 to see if you could hire out' })}
+          ${F('insurance', 'Insurance per year ($)', { def: 'Estimated' })}${F('utilities', 'Utilities you pay per month ($)', { def: 0 })}${F('otherIncome', 'Other income per month ($)', { def: 0 })}</div></details>
+        <details${ui.draftId ? ' open' : ''}><summary>Tracking</summary><div class="fields"><label>Stage<select class="fill" id="d-stage" data-field="stage">${options(STAGES, stageOf(h))}</select></label>${F('type', 'Type', { text: 'text' })}${F('beds', 'Beds / baths or units', { text: 'text' })}${F('year', 'Year built')}${F('status', 'Listing status', { text: 'text' })}${F('rentBasis', 'Where the rent number came from', { text: 'text' })}
+          <label class="wide">Notes<textarea class="fill" id="d-notes" data-field="notes">${esc(h.notes || '')}</textarea></label></div></details>
+        <div class="row"><button class="primary" data-act="save">${ui.draftId ? 'Save changes' : 'Save home'}</button><button data-act="new">New calculation</button>${ui.draftId ? '<button data-act="delete">Delete home</button>' : ''}${ui.draftId ? listing(h) : ''}</div>
+      </div><section class="out" id="out" aria-label="Results" aria-live="polite"></section></div>
+      <div id="below"></div>`;
+  }
+
+  function results() {
+    const out = $('#out'); if (!out) return;
+    const h = ui.draft, a = assumptions();
+    if (!M.canScore(h)) { out.innerHTML = '<p style="margin:0">Enter an asking price and a rent to see the numbers.</p>'; $('#below').innerHTML = ''; return; }
+    const price = M.num(h.offer) > 0 ? Number(h.offer) : Number(h.price), r = M.analyze(h, a, price), ask = M.analyze(h, a, h.price);
+    const [k, text] = M.verdict(r), line = (t, v, c = '') => `<dt class="${c}">${t}</dt><dd class="${c}">${v}</dd>`;
+    out.innerHTML = `<div class="small">Monthly cash flow at ${money(price)}</div><div class="big" style="font-size:44px">${cash(r.cashFlow)}</div>
+      <p class="verdict"><span aria-hidden="true" style="color:var(--${RESULTS[k][2]})">${RESULTS[k][0]}</span> ${text}</p>
+      <dl>${line('Most you can pay for ' + signed(r.target), money(r.walkAway), 'total')}${line('Rent needed for ' + signed(r.target), money(r.targetRent))}${price !== Number(h.price) ? line('Cash flow at full asking', cash(ask.cashFlow)) : ''}${line('Bad year: rent -10%, double vacancy', cash(r.badYear))}${line('Cash to close', money(r.cashToClose))}
+      ${line('Rent and other income', money(r.rent + r.other), 'total')}${line('Mortgage', money(-r.mortgage))}${line('Property tax', money(-r.tax))}${line('Insurance', money(-r.insurance))}${line('Vacancy', money(-r.vacancy))}${line('Repairs and reserve', money(-r.repairs - r.capex))}${r.mgmt ? line('Property manager', money(-r.mgmt)) : ''}${r.fixed ? line('HOA and utilities', money(-r.fixed)) : ''}
+      ${line('Cash-on-cash return', pct(r.cashOnCash), 'total')}${line('Cap rate', pct(r.capRate))}${line('Debt coverage (DSCR)', r.dscr.toFixed(2))}${line('Rent-to-price (1% rule)', pct(r.rentToPrice, 2))}${line('Break-even rent', money(r.breakEvenRent))}</dl>`;
+
+    const loans = M.LOANS.map(l => ({ l, r: M.analyze({ ...h, downPct: l.downPct, rate: l.rate, pointsPct: l.pointsPct }, a, price) }));
+    const near = (v, s) => Math.max(s, Math.round(v / s) * s);
+    const ps = [.7, .8, .9, 1, 1.1].map(f => near(price * f, 1000)), rs = [.8, .9, 1, 1.1, 1.2].map(f => near(r.rent * f, 25));
+    $('#below').innerHTML = `<h2>Ways to finance it</h2><p class="sub">Estimated December 2026 investor rates. Replace them with real quotes.</p>
+      <div class="cards">${loans.map(({ l, r: x }) => `<div class="card"><h3>${l.name}</h3><div class="big">${cash(x.cashFlow)}<span class="small"> /mo</span></div><dl><dt>Rate</dt><dd>${l.rate}%${l.pointsPct ? ` + ${l.pointsPct} pts` : ''}</dd><dt>Cash to close</dt><dd>${money(x.cashToClose)}</dd></dl><small>${l.note}</small></div>`).join('')}</div>
+      <h2>If price or rent moves</h2><p class="sub">Monthly cash flow. Darker blue clears your target, light blue is positive, grey loses money.</p>
+      <div class="scroll"><table class="grid"><tr><th>Price / rent</th>${rs.map(v => `<th>${money(v)}</th>`).join('')}</tr>${ps.map(p => `<tr><th>${money(p)}</th>${rs.map(v => { const c = M.analyze({ ...h, rent: v }, a, p).cashFlow; return `<td class="${c >= a.target ? 'p' : c >= 0 ? 't' : 'l'}">${signed(c)}</td>`; }).join('')}</tr>`).join('')}</table></div>`;
+  }
+
+  // ---- Steps ----
+  function stepsView() {
+    const once = S.meta.checklist || {}, active = homes().filter(h => h.star || ['Watching', 'Toured', 'Offered', 'Under contract', 'Owned'].includes(stageOf(h)));
+    if (!active.some(h => h.id === ui.stepHome)) ui.stepHome = active[0]?.id || '';
+    const done = S.homes[ui.stepHome]?.steps || {};
+    const group = g => { const d = g.once ? once : done; return `<h2>${g.group} <small>${g.items.filter(i => d[i[0]]).length} of ${g.items.length} done</small></h2><ul class="steps">${g.items.map(([id, t, who, cost, why]) => `<li><label><input type="checkbox" data-act="${g.once ? 'once' : 'step'}" data-key="${id}"${d[id] ? ' checked' : ''}><div><b>${t}</b><span>${who} · ${cost}</span><span>${why}</span></div></label></li>`).join('')}</ul>`; };
+    return `<h1>Steps to close</h1><p class="sub">Do the first group once. The rest repeats for each home you go after.</p>
+      ${group(STEPS[0])}<h2>For one home</h2>${active.length ? `<label style="max-width:420px">Home<select id="step-home">${active.map(h => `<option value="${esc(h.id)}"${h.id === ui.stepHome ? ' selected' : ''}>${esc(h.address)} (${stageOf(h)})</option>`).join('')}</select></label>${STEPS.slice(1).map(group).join('')}` : '<p>Star a home or move it to Watching to track its steps here.</p>'}`;
+  }
+
+  // ---- Weekly scan ----
+  const scan = () => ({ areas: [], maxPrice: '', minBeds: '', types: [], ...S.meta.scan });
+  function scanView() {
+    const s = scan(), fresh = homes().filter(h => h.isNew).length;
+    return `<h1>Weekly scan</h1><p>Claude checks new listings in these areas, runs each one through your model and adds what it finds to your homes.</p>
+      ${S.mode === 'local' ? '<p class="empty">These areas are saved only in this browser, so the scan can\'t read them.</p>' : ''}
+      <p class="small">${s.lastRun ? `Last scan: ${esc(s.lastRun)}. ${esc(s.lastSummary || '')}` : 'No scan has run yet.'}${fresh ? ` <a href="#homes">${fresh} new to review</a>` : ''}</p>
+      <h2>Areas to scan</h2><div class="areas">${s.areas.map(a => `<div class="area" data-area="${esc(a.id)}"><input type="checkbox" data-act="area-on"${a.on ? ' checked' : ''} aria-label="Scan ${esc(a.name)}"><input class="fill" data-act="area-name" value="${esc(a.name)}" aria-label="City or neighborhood"><input class="fill z" data-act="area-zip" value="${esc(a.zip || '')}" placeholder="ZIP (optional)" aria-label="ZIP for ${esc(a.name)}"><button data-act="area-del" aria-label="Remove ${esc(a.name)}">Remove</button></div>`).join('') || '<p>No areas yet. Add a city, ZIP or neighborhood.</p>'}</div>
+      <form id="area-form" class="row"><label>City or neighborhood<input class="fill" id="area-name" required placeholder="Navasota"></label><label>ZIP (optional)<input class="fill" id="area-zip" inputmode="numeric" placeholder="77868"></label><button class="primary" style="align-self:flex-end">Add area</button></form>
+      <h2>What to look for</h2><div class="fields"><label>Highest asking price ($)<input class="fill" id="scan-max" type="number" min="0" step="5000" data-act="scan-set" data-key="maxPrice" value="${esc(s.maxPrice)}" placeholder="No limit"></label><label>Fewest bedrooms<input class="fill" id="scan-beds" type="number" min="0" data-act="scan-set" data-key="minBeds" value="${esc(s.minBeds)}" placeholder="Any"></label></div>
+      <div class="row">${SCAN_TYPES.map(t => `<label class="row" style="flex:none;min-height:44px;gap:8px"><input type="checkbox" style="margin:0" data-act="scan-type" value="${t}"${s.types.includes(t) ? ' checked' : ''}>${t}</label>`).join('')}</div>`;
+  }
+
+  // ---- Portfolio ----
+  function balanceNow(h) {
+    if (M.has(h.loanBalance)) return Number(h.loanBalance);
+    const s = M.settingsFor(h, assumptions()), paid = M.num(h.boughtPrice, M.num(h.offer, M.num(h.price))), loan = paid * (1 - s.downPct / 100);
+    const start = h.boughtOn ? new Date(h.boughtOn + 'T12:00') : new Date(), now = new Date();
+    const n = Math.max(0, Math.min(s.termYears * 12, (now.getFullYear() - start.getFullYear()) * 12 + now.getMonth() - start.getMonth()));
+    const i = s.rate / 1200, p = M.payment(s.rate, s.termYears, loan);
+    return Math.max(0, i ? loan * Math.pow(1 + i, n) - p * (Math.pow(1 + i, n) - 1) / i : loan - p * n);
+  }
+  function portfolioView() {
+    const own = homes().filter(h => stageOf(h) === 'Owned'), goal = S.meta.goal || {};
+    const rows = own.map(h => {
+      const paid = M.num(h.boughtPrice, M.num(h.offer, M.num(h.price))), m = M.canScore({ ...h, price: paid }) ? M.analyze(h, assumptions(), paid).cashFlow : 0;
+      const real = M.has(h.actualRent) && M.has(h.actualCosts), value = M.num(h.value, paid), debt = balanceNow(h);
+      return { h, paid, real, cf: real ? h.actualRent - h.actualCosts : m, value, debt };
+    });
+    const sum = k => rows.reduce((t, r) => t + r[k], 0), cf = sum('cf'), g = M.num(goal.monthly), part = g > 0 ? Math.max(0, Math.min(1, cf / g)) : 0;
+    const f = (h, k, t, v, type = 'number') => `<label>${t}<input class="fill" type="${type}" data-act="own" data-key="${k}" value="${esc(h[k] ?? '')}" placeholder="${esc(v)}"></label>`;
+    return `<h1>${own.length ? `<mark>${signed(cf)}</mark> a month from ${own.length} ${own.length === 1 ? 'home' : 'homes'}` : 'Your portfolio starts with one home'}</h1>
+      <label style="max-width:320px;margin-top:18px">Monthly rental income you want in retirement ($)<input class="fill" id="goal" type="number" min="0" step="100" data-act="goal" value="${esc(goal.monthly ?? '')}" placeholder="Set your goal"></label>
+      ${g > 0 ? `<div class="meter" role="img" aria-label="${pct(part, 0)} of goal"><div style="width:${part * 100}%"></div></div><p>${pct(part, 0)} of ${money(g)} a month. ${cf < g ? `At your ${money(assumptions().target)} minimum per home, that's ${Math.ceil((g - cf) / Math.max(1, assumptions().target))} more homes while loans are being paid. Paid-off homes earn far more each.` : 'Goal reached.'}</p>` : ''}
+      ${own.length ? `<div class="row" style="gap:36px;margin:20px 0"><div><div class="big">${money(sum('value') - sum('debt'))}</div><span class="small">Equity</span></div><div><div class="big">${money(sum('value'))}</div><span class="small">Total value</span></div><div><div class="big">${money(sum('debt'))}</div><span class="small">Left on loans</span></div></div>
+      <div class="cards">${rows.map(({ h, paid, real, cf: c, value, debt }) => `<article class="card" data-id="${esc(h.id)}"><h3><button data-act="open">${esc(h.address)}</button></h3><div class="big">${cash(c)}<span class="small"> /mo ${real ? 'actual' : 'from the model'}</span></div><span class="small">${money(value - debt)} equity</span>
+        ${f(h, 'boughtOn', 'Bought on', '', 'date')}${f(h, 'boughtPrice', 'Paid ($)', paid)}${f(h, 'value', 'Worth today ($)', paid)}${f(h, 'loanBalance', 'Loan balance ($)', 'About ' + Math.round(debt))}${f(h, 'actualRent', 'Rent collected per month ($)', 'Fill in both')}${f(h, 'actualCosts', 'All costs per month, with mortgage ($)', 'to use actuals')}</article>`).join('')}</div>`
+      : '<div class="empty" style="margin-top:28px"><p style="margin:0">Move a home to the Owned stage and it shows up here with its rent, costs, loan balance and equity.</p></div>'}`;
+  }
+
+  // ---- Assumptions, storage and backup ----
+  function assumptionsView() {
+    const a = assumptions(), f = (k, t, hint = '') => `<label>${t}<input class="fill" id="a-${k}" type="number" min="0" step="any" data-act="assume" data-key="${k}" value="${esc(a[k])}">${hint ? `<small>${hint}</small>` : ''}</label>`;
+    const where = S.mode === 'shared' ? '<p>Your homes are saved privately with this page in Claude and sync across your devices.</p>'
+      : S.mode === 'account' ? `<p>Signed in as <b>${esc(S.user)}</b>. Your homes sync to every device you sign in on, and only this account can read them.</p><div class="row"><button data-act="signout">Sign out</button><button data-act="reset-mine">Change password</button></div>`
+      : '<p>Everything is saved in this browser only. Download a backup to keep a copy.</p>';
+    return `<h1>Assumptions</h1><p class="sub">These apply to every home unless you change them on that home.</p>
+      <h2>Your rule</h2><div class="fields">${f('target', 'Least monthly cash flow ($)')}</div>
+      <h2>Loan</h2><div class="fields">${f('downPct', 'Down payment (%)')}${f('rate', 'Interest rate (%)', 'Estimate for investor loans, Dec 2026')}${f('termYears', 'Loan term (years)')}${f('closingPct', 'Closing costs (%)')}${f('pointsPct', 'Loan points (%)')}${f('miPct', 'Mortgage insurance (% a year)')}</div>
+      <h2>Running costs</h2><div class="fields">${f('vacancyPct', 'Vacancy (% of rent)')}${f('repairsPct', 'Repairs (% of rent)')}${f('capexPct', 'Big-item reserve (% of rent)')}${f('mgmtPct', 'Property manager (%)', '0 means you manage it')}${f('insPerSqft', 'Insurance per sq ft per year ($)', 'Placeholder until you get quotes')}${f('insMin', 'Lowest insurance per year ($)')}${f('makeReady', 'Repairs before renting ($)')}</div>
+      <h2>Property tax rates</h2><div class="fields">${f('taxBryan', 'Bryan (%)', 'Partly estimated. Check BCAD')}${f('taxCollegeStation', 'College Station (%)', '2026 city rates')}${f('taxOther', 'Other Brazos County (%)', 'Estimate. Check the exact parcel')}</div>
+      <button data-act="reset">Reset to starting values</button>
+      <h2>Where your data lives</h2>${where}
+      <h2>Backup</h2><div class="row"><button data-act="backup">Download backup</button><button data-act="csv">Download homes as CSV</button><label class="btn" for="restore" tabindex="0">Restore a backup</label><input id="restore" type="file" accept=".json,application/json" style="position:absolute;opacity:0;width:1px;height:1px;min-height:0;padding:0" tabindex="-1"></div>`;
+  }
+
+  async function saveFile(name, text) {
+    if (window.claude?.use) {
+      const d = await window.claude.use('downloads');
+      if (!d) return toast("Downloads aren't available in this view.");
+      try { await d.save({ filename: name, data: text }); } catch (e) { toast('Download cancelled.'); }
+      return;
+    }
+    const url = URL.createObjectURL(new Blob([text])), a = document.createElement('a');
+    a.href = url; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  function csv() {
+    const cell = v => { let s = String(v ?? ''); if (/^[=+@\t\r]|^-(?![\d.]+$)/.test(s)) s = "'" + s; return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+    const head = ['Address', 'City', 'ZIP', 'Type', 'Beds/units', 'Sq ft', 'Year', 'Asking', 'Offer', 'Rent', 'HOA', 'Cash flow at asking', 'Most you can pay', 'Result', 'Stage', 'Status', 'Notes', 'Link'];
+    return [head, ...filteredAll().map(({ h, r, result }) => [h.address, h.city, h.zip, h.type, h.beds, h.sqft, h.year, h.price, h.offer, h.rent, h.hoa, r && Math.round(r.cashFlow), r && Math.round(r.walkAway), RESULTS[result][1], stageOf(h), h.status, h.notes, h.link])].map(r => r.map(cell).join(',')).join('\r\n');
+  }
+  const filteredAll = () => scored().sort((a, b) => (b.r?.cashFlow ?? -1e9) - (a.r?.cashFlow ?? -1e9));
+
+  async function restore(file) {
+    let d;
+    try { d = JSON.parse(await file.text()); } catch (e) { return toast("That file isn't a backup from this app."); }
+    const obj = v => v && typeof v === 'object' && !Array.isArray(v);
+    if (!obj(d?.homes) || !Object.values(d.homes).every(obj)) return toast("That file isn't a backup from this app.");
+    const ok = id => /^[\w-]{1,100}$/.test(id), jobs = [];
+    for (const [id, h] of Object.entries(d.homes)) if (ok(id)) jobs.push(Store.saveHome(id, h));
+    for (const [id, m] of Object.entries(obj(d.meta) ? d.meta : {})) if (ok(id) && obj(m)) jobs.push(Store.saveMeta(id, m));
+    attempt(Promise.all(jobs), `Restored ${Object.keys(d.homes).length} homes.`);
+  }
+
+  const loginView = () => `<form id="login"><h1>Sign in</h1><label>Email<input id="login-email" type="email" required autocomplete="username"></label>
+    <label>Password<input id="login-password" type="password" required autocomplete="current-password"></label><p id="login-error" class="neg" role="alert"></p>
+    <div class="row"><button class="primary">Sign in</button><button type="button" data-act="forgot">Forgot password</button></div></form>`;
+
+  // ---- drawing ----
+  const VIEWS = { homes: homesView, calculator: calculatorView, steps: stepsView, scan: scanView, portfolio: portfolioView, assumptions: assumptionsView };
+
+  function draw() {
+    const v = $('#view');
+    v.innerHTML = VIEWS[ui.view]();
+    if (ui.view === 'homes' && $('#homes-list')) { $('#list-tools').innerHTML = listTools(); $('#homes-list').innerHTML = listRows(); plot(); }
+    if (ui.view === 'calculator') results();
+  }
+  function notice() {
+    const n = $('#notice');
+    n.hidden = !S.error; n.textContent = S.error;
+  }
+  // New data arrived. Don't rebuild a form someone is typing in.
+  function onData() {
+    notice();
+    document.body.classList.toggle('signed-out', S.mode === 'signin');
+    if (S.mode === 'signin') { if (!$('#login')) $('#view').innerHTML = loginView(); return; }
+    if (S.mode === 'loading' && !Object.keys(S.homes).length) { $('#view').innerHTML = '<p class="empty">Loading your homes…</p>'; return; }
+    if (S.mode === 'error' && !Object.keys(S.homes).length && ui.view !== 'assumptions') { $('#view').innerHTML = `<p class="empty">${esc(S.error)}</p>`; return; }
+    if (ui.view === 'calculator' && $('#out')) return results();
+    const f = document.activeElement, typing = f && f.closest('#view') && /^(INPUT|TEXTAREA)$/.test(f.tagName) && !/checkbox|file/.test(f.type);
+    if (typing) {
+      if (ui.view === 'homes' && f.id === 'q') $('#homes-list').innerHTML = listRows();
+      else f.addEventListener('blur', () => setTimeout(onData), { once: true });
+      return;
+    }
+    const y = scrollY, id = f?.id;
+    draw(); scrollTo(0, y); if (id) document.getElementById(id)?.focus({ preventScroll: true });
+  }
+  function route() {
+    const name = location.hash.slice(1), next = VIEWS[name] ? name : 'homes', moved = next !== ui.view;
+    ui.view = next;
+    document.querySelectorAll('nav a').forEach(a => a.hash === '#' + next ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
+    if (!Store.ready() && !Object.keys(S.homes).length && !(S.mode === 'error' && next === 'assumptions')) { onData(); return; }
+    draw(); if (moved) scrollTo(0, 0);
+    const tab = $('nav a[aria-current]'), bar = $('nav'); bar.scrollLeft = tab.offsetLeft - bar.offsetLeft - 40;
+  }
+  const go = v => { if (location.hash === '#' + v) route(); else location.hash = v; };
+
+  function open(id) {
+    const h = S.homes[id]; if (!h) return;
+    ui.draft = { ...h }; ui.draftId = id; ui.dirty = false; ui.touched = {};
+    if (h.isNew) patchHome(id, { isNew: false });
+    delete ui.draft.isNew; go('calculator');
+  }
+
+  function saveDraft() {
+    const h = { ...ui.draft };
+    if (!h.address?.trim()) { toast('Add an address first.'); $('#d-address').focus(); return; }
+    if (h.link && !/^https:\/\//.test(h.link)) { toast('The listing link must start with https://'); $('#d-link').focus(); return; }
+    const id = ui.draftId || newId('h');
+    if (!ui.draftId) h.added = today();
+    // Write only the fields edited here, so a star, a step or a scan update made elsewhere is kept.
+    const edited = ui.draftId ? Object.fromEntries(Object.keys(ui.touched).map(k => [k, h[k]])) : h;
+    const body = { ...(S.homes[id] || {}), ...edited, isNew: false };
+    for (const k in body) if (body[k] === '' || body[k] === undefined) delete body[k];
+    attempt(Store.saveHome(id, body).then(() => { ui.draftId = id; ui.draft = { ...S.homes[id], ...body }; ui.dirty = false; ui.touched = {}; if (ui.view === 'calculator') draw(); }), 'Home saved.');
+  }
+
+  // ---- events ----
+  document.addEventListener('click', e => {
+    const dot = e.target.closest('circle[data-id]');
+    if (dot) return open(dot.dataset.id);
+    const b = e.target.closest('button[data-act]'); if (!b) return;
+    const id = b.closest('[data-id]')?.dataset.id, act = b.dataset.act;
+    if (act === 'open') open(id);
+    if (act === 'new') {
+      const keep = { ...ui }, start = () => { ui.draft = blank(); ui.draftId = null; ui.dirty = false; ui.touched = {}; go('calculator'); $('#d-address')?.focus(); };
+      start();
+      if (keep.dirty) toast('Unsaved changes cleared.', () => { Object.assign(ui, { draft: keep.draft, draftId: keep.draftId, touched: keep.touched, dirty: true }); go('calculator'); });
+    }
+    if (act === 'save') saveDraft();
+    if (act === 'delete') {
+      const gone = S.homes[ui.draftId], gid = ui.draftId; if (!gone) return;
+      attempt(Store.deleteHome(gid).then(() => { ui.draft = blank(); ui.draftId = null; ui.dirty = false; ui.touched = {}; go('homes'); }), 'Home deleted.', () => attempt(Store.saveHome(gid, gone), 'Home restored.'));
+    }
+    if (act === 'star') { const h = S.homes[id]; patchHome(id, { star: !h.star, ...(!h.star && stageOf(h) === 'Scanned' ? { stage: 'Watching' } : {}) }); }
+    if (act === 'filter-stage') { ui.stage = b.dataset.key; ui.shown = 25; $('#list-tools').innerHTML = listTools(); $('#homes-list').innerHTML = listRows(); $(`[data-act=filter-stage][data-key="${ui.stage}"]`)?.focus(); }
+    if (act === 'more') { ui.shown += 25; $('#homes-list').innerHTML = listRows(); }
+    if (act === 'area-del') { const s = scan(), a = b.closest('[data-area]').dataset.area; const before = S.meta.scan; attempt(Store.saveMeta('scan', { ...s, areas: s.areas.filter(x => x.id !== a) }), 'Area removed.', () => attempt(Store.saveMeta('scan', before))); }
+    if (act === 'reset') { const before = S.meta.assumptions || {}; attempt(Store.saveMeta('assumptions', {}).then(draw), 'Assumptions reset.', () => attempt(Store.saveMeta('assumptions', before).then(draw))); }
+    if (act === 'backup') saveFile(`rental-deals-backup-${today()}.json`, JSON.stringify({ homes: S.homes, meta: S.meta }, null, 1));
+    if (act === 'csv') saveFile(`rental-homes-${today()}.csv`, csv());
+    if (act === 'signout') Store.signOut();
+    if (act === 'reset-mine') attempt(Store.resetPassword(S.user), 'Check your email for a link to set a new password.');
+    if (act === 'forgot') {
+      const email = $('#login-email');
+      if (!email.value.trim() || !email.checkValidity()) { email.focus(); toast('Enter your email first.'); return; }
+      attempt(Store.resetPassword(email.value.trim()), 'If that account exists, a reset link is on its way.');
+    }
+  });
+
+  document.addEventListener('input', e => {
+    const t = e.target, k = t.dataset.field;
+    if (k) { ui.touched[k] = true; ui.draft[k] = t.type === 'number' ? (t.value === '' ? '' : Number(t.value)) : t.value; ui.dirty = true; results(); }
+    if (t.id === 'q') { ui.q = t.value; ui.shown = 25; $('#homes-list').innerHTML = listRows(); }
+  });
+
+  document.addEventListener('change', e => {
+    const t = e.target, act = t.dataset.act, id = t.closest('[data-id]')?.dataset.id, key = t.dataset.key;
+    const n = t.type === 'number' ? (t.value === '' ? null : Number(t.value)) : t.value;
+    if (t.id === 'f-result') { ui.result = t.value; ui.shown = 25; $('#homes-list').innerHTML = listRows(); }
+    if (t.id === 'f-sort') { ui.sort = t.value; $('#homes-list').innerHTML = listRows(); }
+    if (t.id === 'step-home') { ui.stepHome = t.value; draw(); }
+    if (t.id === 'restore' && t.files[0]) { restore(t.files[0]); t.value = ''; }
+    if (act === 'offer') patchHome(id, { offer: n });
+    if (act === 'stage') patchHome(id, { stage: t.value, isNew: false }, `Moved to ${t.value}.`);
+    if (act === 'own') patchHome(id, { [key]: n });
+    if (act === 'once') attempt(Store.saveMeta('checklist', { ...S.meta.checklist, [key]: t.checked }));
+    if (act === 'step') patchHome(ui.stepHome, { steps: { ...S.homes[ui.stepHome].steps, [key]: t.checked } });
+    if (act === 'goal') attempt(Store.saveMeta('goal', { monthly: n }));
+    if (act === 'assume') {
+      if (n === null || (key === 'termYears' && n <= 0)) { t.value = assumptions()[key]; return; }
+      attempt(Store.saveMeta('assumptions', { ...S.meta.assumptions, [key]: n }), 'Saved.');
+    }
+    if (act === 'scan-set') attempt(Store.saveMeta('scan', { ...scan(), [key]: n ?? '' }));
+    if (act === 'scan-type') { const s = scan(); attempt(Store.saveMeta('scan', { ...s, types: t.checked ? [...s.types, t.value] : s.types.filter(x => x !== t.value) })); }
+    if (/^area-(on|name|zip)$/.test(act || '')) {
+      const s = scan(), a = t.closest('[data-area]').dataset.area, f = act.slice(5), v = f === 'on' ? t.checked : t.value.trim();
+      if (f === 'name' && !v) { t.value = s.areas.find(x => x.id === a).name; return; }
+      attempt(Store.saveMeta('scan', { ...s, areas: s.areas.map(x => x.id === a ? { ...x, [f]: v } : x) }));
+    }
+  });
+
+  document.addEventListener('submit', async e => {
+    e.preventDefault();
+    if (e.target.id === 'area-form') {
+      const s = scan(), name = $('#area-name').value.trim(), zip = $('#area-zip').value.trim(); if (!name) return;
+      document.activeElement.blur();
+      attempt(Store.saveMeta('scan', { ...s, areas: [...s.areas, { id: newId('a'), name, zip, on: true }] }), `${name} added.`);
+    }
+    if (e.target.id === 'login') {
+      const b = $('.primary', e.target); b.disabled = true; b.textContent = 'Signing in…';
+      try { await Store.signIn($('#login-email').value.trim(), $('#login-password').value); }
+      catch (err) { $('#login-error').textContent = err.message; b.disabled = false; b.textContent = 'Sign in'; $('#login-password').select(); }
+    }
+  });
+  document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('label.btn')) $('#restore').click(); });
+
+  document.addEventListener('pointermove', e => {
+    const c = e.target.closest?.('circle[data-id]'), tip = $('#tip');
+    if (!c) { tip.hidden = true; return; }
+    const h = S.homes[c.dataset.id]; if (!h) return;
+    const { r, off } = M.score(h, assumptions());
+    tip.innerHTML = `<b>${esc(h.address)}</b><br>${money(h.price)} asking, ${money(h.rent)} rent<br>${signed(r.cashFlow)} a month${off > 0 ? `<br>Works at ${money(r.walkAway)}, ${pct(off, 0)} off` : ''}`;
+    tip.hidden = false;
+    tip.style.left = Math.min(innerWidth - tip.offsetWidth - 8, e.clientX + 14) + 'px'; tip.style.top = Math.max(8, e.clientY - tip.offsetHeight - 12) + 'px';
+  });
+
+  addEventListener('hashchange', route);
+  addEventListener('beforeunload', e => { if (ui.dirty && !window.claude) e.preventDefault(); });
+  let width = innerWidth;
+  addEventListener('resize', () => { if (innerWidth !== width) { width = innerWidth; if (ui.view === 'homes') plot(); } });
+
+  const start = d => { if (d?.ui) ui = { ...ui, ...d.ui, view: '' }; route(); Store.start(onData); };
+  if (window.claude?.hot?.ready) window.claude.hot.ready(start); else start();
+})();
