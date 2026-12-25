@@ -213,7 +213,7 @@
     const h = ui.draft, a = assumptions();
     return `<h1>${ui.draftId ? esc(h.address || 'Saved home') : 'What can you pay?'}</h1>
       <p class="sub">Yellow fields are yours to fill in. Results update as you type.</p>
-      <div class="calc"><div>${lookupPanel()}
+      <div class="calc"><div><div id="lookup" data-for="${esc(S.mode + service())}">${lookupPanel()}</div>
         <div class="fields">${F('address', 'Address', { text: 'text', wide: true })}
           ${F('link', 'Zillow or listing link', { text: 'url', wide: true, hint: 'Paste the page address. It must start with https://' })}
           <label>Location<select class="fill" id="d-city" data-field="city">${options(CITIES, h.city)}</select><small>Sets the property tax rate</small></label>${F('zip', 'ZIP', { text: 'text' })}
@@ -387,7 +387,12 @@
     if (S.mode === 'signin') { if (!$('#login')) $('#view').innerHTML = loginView(); return; }
     if (S.mode === 'loading' && !Object.keys(S.homes).length) { $('#view').innerHTML = '<p class="empty">Loading your homes…</p>'; return; }
     if (S.mode === 'error' && !Object.keys(S.homes).length && ui.view !== 'assumptions') { $('#view').innerHTML = `<p class="empty">${esc(S.error)}</p>`; return; }
-    if (ui.view === 'calculator' && $('#out')) return results();
+    if (ui.view === 'calculator' && $('#out')) {
+      // Homes can load before the sign-in finishes or the service link arrives.
+      const box = $('#lookup'), now = S.mode + service();
+      if (box.dataset.for !== now) { box.dataset.for = now; box.innerHTML = lookupPanel(); }
+      return results();
+    }
     const f = document.activeElement, typing = f && f.closest('#view') && /^(INPUT|TEXTAREA)$/.test(f.tagName) && !/checkbox|file/.test(f.type);
     if (typing) {
       if (ui.view === 'homes' && f.id === 'q') $('#homes-list').innerHTML = listRows();
