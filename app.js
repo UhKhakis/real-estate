@@ -22,11 +22,14 @@
   const facts = h => [h.type, h.beds, h.sqft && Number(h.sqft).toLocaleString('en-US') + ' sq ft', h.year && 'built ' + h.year].filter(Boolean).join(' · ');
   function listing(h) {
     if (/^https:\/\//.test(h.link || '')) {
-      const zillow = /^https:\/\/(www\.)?zillow\.com\//.test(h.link);
-      return `<a href="${esc(h.link)}" target="_blank" rel="noopener noreferrer">${zillow ? 'Zillow' : 'Listing'}</a>`;
+      const onZillow = /^https:\/\/(www\.)?zillow\.com\//.test(h.link);
+      return `<a href="${esc(h.link)}" target="_blank" rel="noopener noreferrer">${onZillow ? 'Zillow' : 'Listing'}</a>`;
     }
-    const q = `${h.address || ''} ${h.city || ''} TX ${h.zip || ''}`.trim().replace(/[#&/]/g, ' ').replace(/\s+/g, '-');
-    return `<a href="https://www.zillow.com/homes/${encodeURIComponent(q)}_rb/" target="_blank" rel="noopener noreferrer">Search Zillow</a>`;
+    return zillow(`${h.address || ''} ${h.city || ''} TX ${h.zip || ''}`, 'Search Zillow');
+  }
+  function zillow(place, label) {
+    const q = place.replace(/[#&/,]/g, ' ').trim().replace(/\s+/g, '-');
+    return `<a href="https://www.zillow.com/homes/${encodeURIComponent(q)}_rb/" target="_blank" rel="noopener noreferrer">${esc(label)}</a>`;
   }
   const perUnit = h => /plex|multi/i.test(h.type || '') || /^\d+ x /.test(h.beds || '');
   const zillowRent = h => h.zillow?.rent ? `${money(h.zillow.rent)}${perUnit(h) ? ' per unit' : ''}` : '';
@@ -41,12 +44,12 @@
   let toastTimer, merging = '';
   window.claude?.hot?.snapshot?.(() => ({ ui }));
 
-  function toast(text, undo) {
+  function toast(text, undo, ms) {
     const t = $('#toast');
     t.innerHTML = `<span>${esc(text)}</span>${undo ? '<button>Undo</button>' : ''}`;
     t.hidden = false;
     if (undo) $('button', t).onclick = () => { t.hidden = true; undo(); };
-    clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, undo ? 9000 : 3500);
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, ms || (undo ? 9000 : 3500));
   }
   const attempt = (job, ok, undo) => job.then(() => ok && toast(ok, undo), e => toast(e.message));
   const patchHome = (id, fields, ok) => attempt(Store.saveHome(id, { ...S.homes[id], ...fields }), ok);
@@ -152,11 +155,69 @@
     return `<label${opts.wide ? ' class="wide"' : ''}>${label}<input class="fill" id="d-${key}" data-field="${key}" ${opts.text ? `type="${opts.text}"` : 'type="number" inputmode="decimal" min="0" step="any"'} value="${esc(v ?? '')}"${def !== undefined ? ` placeholder="${esc(def)}"` : ''}>${opts.hint ? `<small>${opts.hint}</small>` : ''}</label>`;
   };
 
+  // ---- Address lookup ----
+  const service = () => (S.mode === 'account' && Lookup.serviceUrl(S.meta.lookup?.url || '')) || '';
+  let looking = false, askText = '', usage = null;
+  const usageLine = () => usage ? `${usage.used} of ${usage.cap} free requests used in the last 31 days. A new address uses 2.` : 'A new address uses 2 of your 50 free monthly requests. Repeats within 30 days are free.';
+  function lookupPanel() {
+    if (S.mode !== 'account') return '';
+    if (!service()) return '<p class="small">Want these filled in from an address? <a href="#assumptions">Set up address lookup</a></p>';
+    const h = ui.draft, label = looking ? 'Looking up…' : ui.draftId ? 'Look up this address' : 'Look up';
+    return `<form id="lookup-form" class="lookup">${ui.draftId ? '' : `<label for="lookup-address">Look up an address</label>`}<div class="row">${ui.draftId ? '' : `<input class="fill" id="lookup-address" autocomplete="off" placeholder="Street, city, ZIP" value="${esc(askText)}">`}<button class="${ui.draftId ? '' : 'primary'}"${looking ? ' disabled' : ''}>${label}</button></div>
+      <p class="small" id="lookup-usage">${usageLine()}</p></form>${h.lookup ? found(h.lookup) : ''}`;
+  }
+  function found(l) {
+    const p = l.property || {}, range = e => e.low && e.high ? `<small>${money(e.low)} to ${money(e.high)}</small>` : '';
+    const comps = (e, title, unit) => e?.comps?.length ? `<h3>${title}</h3><ul class="comps">${e.comps.map(c => `<li><div>${zillow(c.address || '', c.address || 'Address not given')}<small>${esc([c.beds !== undefined && `${c.beds} bed`, c.baths !== undefined && `${c.baths} bath`, c.sqft && Number(c.sqft).toLocaleString('en-US') + ' sq ft', c.miles !== undefined && Number(c.miles).toFixed(1) + ' mi', c.active ? 'listed now' : c.seen && 'last listed ' + c.seen].filter(Boolean).join(' · '))}</small></div><b>${c.price ? money(c.price) + unit : '–'}</b></li>`).join('')}</ul>` : '';
+    return `<section class="found" aria-label="Lookup result"><b>${esc(p.address || 'Address matched')}</b><p class="small">RentCast, ${esc(l.date)}${p.soldOn ? ` · last sold ${esc(p.soldOn)}${p.soldFor ? ` for ${money(p.soldFor)}` : ''}` : ''}</p>
+      <div class="row pair"><div><span class="small">Estimated value</span><div class="big">${l.value?.amount ? money(l.value.amount) : '–'}</div>${l.value ? range(l.value) : ''}</div><div><span class="small">Estimated rent${Lookup.perUnit(l) ? ' for one unit' : ''}</span><div class="big">${l.rent?.amount ? money(l.rent.amount) : '–'}</div>${l.rent ? range(l.rent) : ''}</div></div>
+      ${l.problem ? `<p class="small">Part of the lookup failed. ${esc(l.problem)}</p>` : ''}
+      ${Lookup.perUnit(l) ? '<p><b>Enter the rent for all units together.</b> This estimate covers one unit.</p>' : ''}
+      ${p.county && !/^brazos/i.test(p.county) ? `<p><b>${esc(p.county)} County is outside Brazos.</b> The tax rate here won't be right.</p>` : ''}
+      <p class="small">Asking price and HOA aren't included. Check them on the listing.</p>
+      <div class="row">${ui.draft.link || !p.address ? listing(ui.draft) : zillow(p.address, 'Check it on Zillow')}${l.value?.amount ? '<button type="button" data-act="use-value">Use value as asking price</button>' : ''}${l.rent?.amount && !Lookup.perUnit(l) && Number(ui.draft.rent) !== l.rent.amount ? '<button type="button" data-act="use-rent">Use this rent</button>' : ''}</div>
+      ${l.rent?.comps?.length || l.value?.comps?.length ? `<details><summary>Comparable homes</summary>${comps(l.rent, 'Rentals nearby', ' /mo')}${comps(l.value, 'Homes for sale nearby', '')}<p class="small">Prices are what was listed, not what was paid.</p></details>` : ''}</section>`;
+  }
+  async function runLookup() {
+    if (looking) return;
+    const draft = ui.draft, isSaved = !!ui.draftId, ask = Lookup.toAsk(isSaved ? Lookup.describe(draft) : askText);
+    if (ask.error) { toast(ask.error); $('#lookup-address')?.focus(); return; }
+    looking = true; draw();
+    try {
+      const got = await Lookup.call(service(), await Store.token(), ask.address);
+      usage = got.usage;
+      const { at, usage: _, ...rest } = got, l = { ...rest, date: new Date(at).toLocaleDateString('en-CA') };
+      if (ui.draft !== draft) toast('Lookup finished. Look up that address again to see it, at no cost.');
+      else if (!Lookup.sameHouse(ask.address, l)) toast(`RentCast matched ${l.property.address} instead, so nothing was filled in.`);
+      else {
+        // A second address in the same unsaved calculation is a new home, so the first one's price and notes don't carry over.
+        const was = { ...ui, draft: { ...draft }, touched: { ...ui.touched } }, another = !isSaved && draft.lookup && draft.lookup.property?.address !== l.property?.address;
+        if (another) { ui.draft = blank(); ui.touched = {}; }
+        setFields(Lookup.fill(ui.draft, l, isSaved));
+        if (another) toast('Started a new home.', () => { Object.assign(ui, { draft: was.draft, draftId: null, touched: was.touched, dirty: true }); go('calculator'); });
+      }
+    } catch (e) { if (e.usage) usage = e.usage; toast(e.message, null, 9000); }
+    looking = false;
+    if (ui.view === 'calculator') draw();
+  }
+  function setFields(values) {
+    Object.assign(ui.draft, values); ui.dirty = true;
+    for (const k in values) ui.touched[k] = true;
+  }
+  function lookupSetup() {
+    if (S.mode !== 'account') return '';
+    const on = service(), form = `<form id="service-form" class="row"><label>Service link<input class="fill" id="service-url" inputmode="url" autocapitalize="off" autocomplete="off" required placeholder="rental-address-lookup.yourname.workers.dev" value="${esc(on)}"></label><button class="primary" style="align-self:flex-end">${on ? 'Check link' : 'Connect'}</button></form>`;
+    return `<h2>Address lookup</h2>${on ? `<p>Connected. Type an address on the <a href="#calculator">Calculator</a> page to fill in the details, value and rent.</p><p class="small">${usageLine()}</p>${form}`
+      : `<ol class="setup"><li>In the <a href="https://app.rentcast.io/app/api" target="_blank" rel="noopener noreferrer">RentCast API dashboard</a>, pick the free Developer plan and create an API key.</li>
+      <li><a href="https://deploy.workers.cloudflare.com/?url=https://github.com/uhkhakis/real-estate/tree/main/lookup-service" target="_blank" rel="noopener noreferrer">Set up the lookup service on Cloudflare</a>. It's free. Paste the key there, and enter ${esc(S.user)} as the owner email.</li>
+      <li>Copy the link Cloudflare gives you, ending in workers.dev, and paste it here.</li></ol>${form}`}`;
+  }
+
   function calculatorView() {
     const h = ui.draft, a = assumptions();
     return `<h1>${ui.draftId ? esc(h.address || 'Saved home') : 'What can you pay?'}</h1>
       <p class="sub">Yellow fields are yours to fill in. Results update as you type.</p>
-      <div class="calc"><div>
+      <div class="calc"><div><div id="lookup" data-for="${esc(S.mode + service())}">${lookupPanel()}</div>
         <div class="fields">${F('address', 'Address', { text: 'text', wide: true })}
           ${F('link', 'Zillow or listing link', { text: 'url', wide: true, hint: 'Paste the page address. It must start with https://' })}
           <label>Location<select class="fill" id="d-city" data-field="city">${options(CITIES, h.city)}</select><small>Sets the property tax rate</small></label>${F('zip', 'ZIP', { text: 'text' })}
@@ -273,6 +334,7 @@
       <h2>Running costs</h2><div class="fields">${f('vacancyPct', 'Vacancy (% of rent)')}${f('repairsPct', 'Repairs (% of rent)')}${f('capexPct', 'Big-item reserve (% of rent)')}${f('mgmtPct', 'Property manager (%)', '0 means you manage it')}${f('insPerSqft', 'Insurance per sq ft per year ($)', 'Placeholder until you get quotes')}${f('insMin', 'Lowest insurance per year ($)')}${f('makeReady', 'Repairs before renting ($)')}</div>
       <h2>Property tax rates</h2><div class="fields">${f('taxBryan', 'Bryan (%)', 'Partly estimated. Check BCAD')}${f('taxCollegeStation', 'College Station (%)', '2026 city rates')}${f('taxOther', 'Other Brazos County (%)', 'Estimate. Check the exact parcel')}</div>
       <button data-act="reset">Reset to starting values</button>
+      ${lookupSetup()}
       <h2>Where your data lives</h2>${where}
       <h2>Backup</h2><div class="row"><button data-act="backup">Download backup</button><button data-act="csv">Download homes as CSV</button><label class="btn" for="restore" tabindex="0">Restore a backup</label><input id="restore" type="file" accept=".json,application/json" style="position:absolute;opacity:0;width:1px;height:1px;min-height:0;padding:0" tabindex="-1"></div>`;
   }
@@ -329,7 +391,12 @@
     if (S.mode === 'signin') { if (!$('#login')) $('#view').innerHTML = loginView(); return; }
     if (S.mode === 'loading' && !Object.keys(S.homes).length) { $('#view').innerHTML = '<p class="empty">Loading your homes…</p>'; return; }
     if (S.mode === 'error' && !Object.keys(S.homes).length && ui.view !== 'assumptions') { $('#view').innerHTML = `<p class="empty">${esc(S.error)}</p>`; return; }
-    if (ui.view === 'calculator' && $('#out')) return results();
+    if (ui.view === 'calculator' && $('#out')) {
+      // Homes can load before the sign-in finishes or the service link arrives.
+      const box = $('#lookup'), now = S.mode + service();
+      if (box.dataset.for !== now) { box.dataset.for = now; box.innerHTML = lookupPanel(); }
+      return results();
+    }
     const f = document.activeElement, typing = f && f.closest('#view') && /^(INPUT|TEXTAREA)$/.test(f.tagName) && !/checkbox|file/.test(f.type);
     if (typing) {
       if (ui.view === 'homes' && f.id === 'q') $('#homes-list').innerHTML = listRows();
@@ -377,11 +444,13 @@
     const id = b.closest('[data-id]')?.dataset.id, act = b.dataset.act;
     if (act === 'open') open(id);
     if (act === 'new') {
-      const keep = { ...ui }, start = () => { ui.draft = blank(); ui.draftId = null; ui.dirty = false; ui.touched = {}; go('calculator'); $('#d-address')?.focus(); };
+      const keep = { ...ui }, start = () => { askText = ''; ui.draft = blank(); ui.draftId = null; ui.dirty = false; ui.touched = {}; go('calculator'); $('#d-address')?.focus(); };
       start();
       if (keep.dirty) toast('Unsaved changes cleared.', () => { Object.assign(ui, { draft: keep.draft, draftId: keep.draftId, touched: keep.touched, dirty: true }); go('calculator'); });
     }
     if (act === 'save') saveDraft();
+    if (act === 'use-value') { setFields({ price: ui.draft.lookup.value.amount }); draw(); }
+    if (act === 'use-rent') { const f = Lookup.fields(ui.draft.lookup); setFields({ rent: f.rent, rentBasis: f.rentBasis }); draw(); }
     if (act === 'delete') {
       const gone = S.homes[ui.draftId], gid = ui.draftId; if (!gone) return;
       attempt(Store.deleteHome(gid).then(() => { ui.draft = blank(); ui.draftId = null; ui.dirty = false; ui.touched = {}; go('homes'); }), 'Home deleted.', () => attempt(Store.saveHome(gid, gone), 'Home restored.'));
@@ -407,6 +476,7 @@
   document.addEventListener('input', e => {
     const t = e.target, k = t.dataset.field;
     if (k) { ui.touched[k] = true; ui.draft[k] = t.type === 'number' ? (t.value === '' ? '' : Number(t.value)) : t.value; ui.dirty = true; results(); }
+    if (t.id === 'lookup-address') askText = t.value;
     if (t.id === 'q') { ui.q = t.value; ui.shown = 25; $('#homes-list').innerHTML = listRows(); }
   });
 
@@ -442,6 +512,20 @@
       const s = scan(), name = $('#area-name').value.trim(), zip = $('#area-zip').value.trim(); if (!name) return;
       document.activeElement.blur();
       attempt(Store.saveMeta('scan', { ...s, areas: [...s.areas, { id: newId('a'), name, zip, on: true }] }), `${name} added.`);
+    }
+    if (e.target.id === 'lookup-form') runLookup();
+    if (e.target.id === 'service-form') {
+      const url = Lookup.serviceUrl($('#service-url').value), b = $('button', e.target);
+      if (!url) { toast('Paste the link that ends in workers.dev.'); return; }
+      document.activeElement.blur(); b.disabled = true;
+      try {
+        const got = await Lookup.call(url, await Store.token());
+        usage = got.usage;
+        await Store.saveMeta('lookup', { url });
+        toast(got.ready ? 'Address lookup is connected.' : 'Connected, but the RentCast key is missing. Add RENTCAST_API_KEY in Cloudflare.', null, 9000);
+        if (ui.view === 'assumptions') draw();
+      } catch (err) { toast(err.message, null, 9000); }
+      b.disabled = false;
     }
     if (e.target.id === 'login') {
       const b = $('.primary', e.target); b.disabled = true; b.textContent = 'Signing in…';

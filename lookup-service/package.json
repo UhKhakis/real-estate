@@ -1,0 +1,13 @@
+{
+  "name": "rental-address-lookup",
+  "private": true,
+  "type": "module",
+  "scripts": { "deploy": "wrangler deploy" },
+  "devDependencies": { "wrangler": "4.177.0" },
+  "cloudflare": {
+    "bindings": {
+      "RENTCAST_API_KEY": { "description": "Your API key from the RentCast dashboard." },
+      "OWNER_EMAIL": { "description": "The email you sign in to the rental deals app with. Only this account can run lookups." }
+    }
+  }
+}

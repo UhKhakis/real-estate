@@ -147,6 +147,8 @@
 
   window.Store = {
     state, ready, unsaved: () => unsaved > 0, signIn, signOut, resetPassword, createScanKey: () => newScanKey(),
+    // Proves who is signed in to the address lookup service.
+    token: () => auth.currentUser.getIdToken(),
     start(fn) {
       changed = fn;
       if (window.claude && window.claude.use) return openShared();

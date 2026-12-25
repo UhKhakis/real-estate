@@ -21,5 +21,6 @@ With `config.js` set to `null`, the app runs without a login and saves in that b
 - `scan-merge.js`, `scan/`: how the weekly scan reads Zillow and how its results become saved homes.
 - `steps.js`: the closing checklist text.
 - `app.js`, `style.css`, `index.html`: the pages.
+- `lookup.js`, `lookup-service/`: fills in a home from its address, using RentCast.
 
 Rates, taxes and insurance are estimates. Check them against real quotes before making an offer.
