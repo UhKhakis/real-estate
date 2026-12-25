@@ -1,0 +1,14 @@
+{
+  "name": "rental-address-lookup",
+  "main": "worker.js",
+  "compatibility_date": "2026-07-01",
+  "observability": { "enabled": true },
+  "vars": {
+    "ALLOWED_ORIGIN": "https://uhkhakis.github.io",
+    "FIREBASE_PROJECT_ID": "real-estate-dd627",
+    // Most RentCast requests in any 31 days. The free plan includes 50, then charges for each one.
+    "REQUEST_CAP": "50"
+  },
+  "durable_objects": { "bindings": [{ "name": "METER", "class_name": "Meter" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Meter"] }]
+}

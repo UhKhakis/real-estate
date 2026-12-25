@@ -75,3 +75,7 @@ summary{cursor:pointer;font-weight:700;padding:12px 0}
  .grid table,.grid{font-size:13px}
  .area{grid-template-columns:22px minmax(0,1fr) 78px auto;gap:8px}.area button{padding:10px 8px}}
 #login{max-width:400px;margin:6vh auto 0;display:grid;gap:16px}#login p{margin:0}.signed-out nav{display:none}
+.lookup{margin-bottom:18px}.lookup .row{margin:4px 0 6px}.lookup input{flex:1 1 220px;width:auto}
+.found{border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:22px}.found p{margin:0 0 10px}.found h3{margin:12px 0 0}.pair{gap:12px 40px;margin:12px 0}
+.comps{list-style:none;margin:0 0 12px;padding:0}.comps li{display:flex;justify-content:space-between;gap:14px;padding:10px 0;border-bottom:1px solid var(--line)}.comps b{white-space:nowrap;flex:none}.comps small{display:block}
+.setup{padding-left:22px;max-width:68ch}.setup li{margin-bottom:8px}
