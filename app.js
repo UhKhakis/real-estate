@@ -31,6 +31,10 @@
     const q = place.replace(/[#&/,]/g, ' ').trim().replace(/\s+/g, '-');
     return `<a href="https://www.zillow.com/homes/${encodeURIComponent(q)}_rb/" target="_blank" rel="noopener noreferrer">${esc(label)}</a>`;
   }
+  const perUnit = h => /plex|multi/i.test(h.type || '') || /^\d+ x /.test(h.beds || '');
+  const zillowRent = h => h.zillow?.rent ? `${money(h.zillow.rent)}${perUnit(h) ? ' per unit' : ''}` : '';
+  const zillowPanel = h => !h.zillow ? '' : `<h2 style="font-size:19px;margin-top:24px">What Zillow shows</h2><dl class="zillow"><dt>Status</dt><dd>${esc(h.status || 'Unknown')}</dd><dt>Last checked</dt><dd>${esc(h.zillow.checked)}</dd>${h.zillow.rent ? `<dt>Rent estimate</dt><dd>${zillowRent(h)}</dd>` : ''}${h.zillow.value ? `<dt>Home value estimate</dt><dd>${money(h.zillow.value)}</dd>` : ''}</dl>
+      <p class="small">${h.zillow.estimated ? `Estimates from ${esc(h.zillow.estimated)}. They never replace the rent you enter.` : 'The scan looks up estimates only for homes close to your target.'}${/^https:\/\/www\.zillow\.com\//.test(h.zillow.link || '') ? ` <a href="${esc(h.zillow.link)}" target="_blank" rel="noopener noreferrer">See it on Zillow</a>` : ''}</p>`;
   const chip = k => { const [i, t, c] = RESULTS[k]; return `<span class="chip"><span aria-hidden="true" style="color:var(--${c});margin-right:6px">${i}</span>${t}</span>`; };
   const options = (list, on) => list.map(o => `<option${o === on ? ' selected' : ''}>${esc(o)}</option>`).join('');
 
@@ -90,8 +94,8 @@
       ${o ? `<div><div class="big">${cash(o.cashFlow)}<span class="small"> /mo at your offer</span></div>
         <span class="small">${o.cashFlow >= o.target ? 'Clears your target' : 'Under your target'}${o.badYear < 0 ? `, ${money(o.badYear)} in a bad year` : ''}</span></div>` : '<p>Add a price and rent to score this home.</p>'}
       <label>Your offer<input class="fill" type="number" inputmode="numeric" min="0" step="500" data-act="offer" value="${esc(h.offer ?? h.price)}"></label>
-      <dl><dt>Asking</dt><dd>${h.price ? money(h.price) : 'Not set'}${h.priceWas > h.price ? ` <small>was ${money(h.priceWas)}</small>` : ''}</dd>${o ? `<dt>${below < 0 ? 'Above' : 'Below'} asking</dt><dd>${pct(Math.abs(below), 0)}</dd><dt>At asking price</dt><dd>${cash(r.cashFlow)}</dd><dt>Most you can pay</dt><dd>${money(o.walkAway)}</dd><dt>Cash to close</dt><dd>${money(o.cashToClose)}</dd>` : ''}</dl>
-      <div class="row" style="margin-top:auto"><select aria-label="Stage for ${esc(h.address)}" data-act="stage" style="flex:1 1 130px;width:auto">${options(STAGES, stageOf(h))}</select>${listing(h)}</div></article>`;
+      <dl><dt>Asking</dt><dd>${h.price ? money(h.price) : 'Not set'}${h.priceWas > h.price ? ` <small>was ${money(h.priceWas)}</small>` : ''}</dd>${o ? `<dt>${below < 0 ? 'Above' : 'Below'} asking</dt><dd>${pct(Math.abs(below), 0)}</dd><dt>At asking price</dt><dd>${cash(r.cashFlow)}</dd><dt>Most you can pay</dt><dd>${money(o.walkAway)}</dd><dt>Cash to close</dt><dd>${money(o.cashToClose)}</dd>` : ''}${h.zillow?.rent ? `<dt>Zillow rent estimate</dt><dd>${zillowRent(h)}</dd>` : ''}</dl>
+      ${h.status ? `<small>${esc(h.status)}</small>` : ''}<div class="row" style="margin-top:auto"><select aria-label="Stage for ${esc(h.address)}" data-act="stage" style="flex:1 1 130px;width:auto">${options(STAGES, stageOf(h))}</select>${listing(h)}</div></article>`;
   }
 
   function listTools() {
@@ -109,7 +113,7 @@
     return `<table id="homes-table" style="margin-top:14px"><thead><tr><th>Home</th><th class="n">Asking</th><th class="n">Rent</th><th class="n">Cash flow</th><th class="n">Most you can pay for ${signed(a.target)}</th><th>Result at asking</th><th>Stage</th></tr></thead><tbody>
       ${rows.slice(0, ui.shown).map(({ h, r, result, off }) => `<tr data-id="${esc(h.id)}">
         <td class="full"><div style="display:flex;gap:4px"><button class="star" data-act="star" aria-pressed="${!!h.star}" aria-label="Shortlist ${esc(h.address)}">${h.star ? '★' : '☆'}</button><div style="padding-top:8px"><button class="name" data-act="open">${esc(h.address)}</button> ${h.isNew ? `<span class="tag">${h.priceWas > h.price ? 'Price cut' : 'New'}</span>` : ''}<br><small>${esc(where(h))} · ${esc(facts(h))}<br>${esc(h.status || '')}</small> ${listing(h)}</div></div></td>
-        <td class="n" data-l="Asking">${h.price ? money(h.price) : '–'}${h.priceWas > h.price ? `<br><small>was ${money(h.priceWas)}</small>` : ''}</td><td class="n" data-l="Rent">${h.rent ? money(h.rent) : '–'}</td>
+        <td class="n" data-l="Asking">${h.price ? money(h.price) : '–'}${h.priceWas > h.price ? `<br><small>was ${money(h.priceWas)}</small>` : ''}</td><td class="n" data-l="Rent">${h.rent ? money(h.rent) : '–'}${h.zillow?.rent ? `<br><small>Zillow ${zillowRent(h)}</small>` : ''}</td>
         <td class="n" data-l="Cash flow"><b>${r ? cash(r.cashFlow) : '–'}</b></td>
         <td class="n" data-l="Most you can pay">${r ? `${money(r.walkAway)}<br><small>${off > 0 ? pct(off, 0) + ' off' : 'at or above asking'}</small>` : '–'}</td>
         <td data-l="Result">${chip(result)}</td>
@@ -225,7 +229,7 @@
           ${F('insurance', 'Insurance per year ($)', { def: 'Estimated' })}${F('utilities', 'Utilities you pay per month ($)', { def: 0 })}${F('otherIncome', 'Other income per month ($)', { def: 0 })}</div></details>
         <details${ui.draftId ? ' open' : ''}><summary>Tracking</summary><div class="fields"><label>Stage<select class="fill" id="d-stage" data-field="stage">${options(STAGES, stageOf(h))}</select></label>${F('type', 'Type', { text: 'text' })}${F('beds', 'Beds / baths or units', { text: 'text' })}${F('year', 'Year built')}${F('status', 'Listing status', { text: 'text' })}${F('rentBasis', 'Where the rent number came from', { text: 'text' })}
           <label class="wide">Notes<textarea class="fill" id="d-notes" data-field="notes">${esc(h.notes || '')}</textarea></label></div></details>
-        <div class="row"><button class="primary" data-act="save">${ui.draftId ? 'Save changes' : 'Save home'}</button><button data-act="new">New calculation</button>${ui.draftId ? '<button data-act="delete">Delete home</button>' : ''}${ui.draftId ? listing(h) : ''}</div>
+        <div class="row"><button class="primary" data-act="save">${ui.draftId ? 'Save changes' : 'Save home'}</button><button data-act="new">New calculation</button>${ui.draftId ? '<button data-act="delete">Delete home</button>' : ''}${ui.draftId ? listing(h) : ''}</div>${ui.draftId ? zillowPanel(S.homes[ui.draftId] || h) : ''}
       </div><section class="out" id="out" aria-label="Results" aria-live="polite"></section></div>
       <div id="below"></div>`;
   }
@@ -271,8 +275,8 @@
     let data; try { data = JSON.parse(latest.json); } catch (e) { return; }
     const m = ScanMerge.mergeScan(S.homes, data, assumptions());
     attempt(Promise.all(Object.entries(m.changes).map(([id, h]) => Store.saveHome(id, h)))
-      .then(() => Store.saveMeta('scanState', { ranAt: latest.ranAt, date: data.date, checked: m.checked, added: m.added, cuts: m.cuts })),
-    m.added || m.cuts ? `Weekly scan: ${m.added} new, ${m.cuts} price ${m.cuts === 1 ? 'cut' : 'cuts'}.` : '');
+      .then(() => Store.saveMeta('scanState', { ranAt: latest.ranAt, date: data.date, checked: m.checked, added: m.added, cuts: m.cuts, missing: m.missing })),
+    m.added || m.cuts || m.missing ? `Weekly scan: ${m.added} new, ${m.cuts} price ${m.cuts === 1 ? 'cut' : 'cuts'}, ${m.missing} no longer active.` : '');
   }
   function scanKeyPanel() {
     if (S.mode !== 'account') return '';
@@ -282,9 +286,9 @@
   }
   function scanView() {
     const s = scan(), fresh = homes().filter(h => h.isNew).length, last = S.meta.scanState;
-    return `<h1>Weekly scan</h1><p>Claude checks new listings in these areas, runs each one through your model, and adds the ones that clear your target or would with 20% or less off. It also updates prices on homes you've saved.</p>
+    return `<h1>Weekly scan</h1><p>Claude checks new listings in these areas, runs each one through your model, and adds the ones that clear your target or would with 20% or less off. It also checks the homes you've saved against Zillow: price, whether they're still for sale, and rent and value estimates for the ones close to your target.</p>
       ${S.mode === 'local' ? '<p class="empty">These areas are saved only in this browser, so the scan can\'t read them.</p>' : ''}
-      <p class="small">${last ? `Last scan ${esc(last.date)}: ${last.checked} listings checked, ${last.added} added, ${last.cuts} price ${last.cuts === 1 ? 'cut' : 'cuts'}.` : 'No scan has run yet.'}${fresh ? ` <a href="#homes">${fresh} new to review</a>` : ''}</p>
+      <p class="small">${last ? `Last scan ${esc(last.date)}: ${last.checked} listings checked, ${last.added} added, ${last.cuts} price ${last.cuts === 1 ? 'cut' : 'cuts'}${last.missing ? `, ${last.missing} no longer active` : ''}.` : 'No scan has run yet.'}${fresh ? ` <a href="#homes">${fresh} new to review</a>` : ''}</p>
       <h2>Areas to scan</h2><div class="areas">${s.areas.map(a => `<div class="area" data-area="${esc(a.id)}"><input type="checkbox" data-act="area-on"${a.on ? ' checked' : ''} aria-label="Scan ${esc(a.name)}"><input class="fill" data-act="area-name" value="${esc(a.name)}" aria-label="City or neighborhood"><input class="fill z" data-act="area-zip" value="${esc(a.zip || '')}" placeholder="ZIP (optional)" aria-label="ZIP for ${esc(a.name)}"><button data-act="area-del" aria-label="Remove ${esc(a.name)}">Remove</button></div>`).join('') || '<p>No areas yet. Add a city, ZIP or neighborhood.</p>'}</div>
       <form id="area-form" class="row"><label>City or neighborhood<input class="fill" id="area-name" required placeholder="Navasota"></label><label>ZIP (optional)<input class="fill" id="area-zip" inputmode="numeric" placeholder="77868"></label><button class="primary" style="align-self:flex-end">Add area</button></form>
       <h2>What to look for</h2><div class="fields"><label>Highest asking price ($)<input class="fill" id="scan-max" type="number" min="0" step="5000" data-act="scan-set" data-key="maxPrice" value="${esc(s.maxPrice)}" placeholder="No limit"></label><label>Fewest bedrooms<input class="fill" id="scan-beds" type="number" min="0" data-act="scan-set" data-key="minBeds" value="${esc(s.minBeds)}" placeholder="Any"></label></div>
