@@ -15,22 +15,37 @@
       address: text(l.address), city: CITIES.includes(l.city) ? l.city : 'Other Brazos County', zip: text(l.zip, 5), type: text(l.type, 40), beds: text(l.beds, 30),
       sqft: amount(l.sqft, 100000), year: amount(l.year, 2100), price: amount(l.price, 5e7), rent: amount(l.rent, 1e5), hoa: amount(l.hoa, 5000),
       rentBasis: text(l.rentBasis), notes: text(l.notes, 400), link: /^https:\/\//.test(link) ? link : '',
+      zillowRent: amount(l.zillowRent, 1e5), zillowValue: amount(l.zillowValue, 5e7), updateOnly: l.updateOnly === true,
       state: ['active', 'pending', 'gone'].includes(l.state) ? l.state : 'active',
     };
   }
+  // What Zillow said, kept apart from the numbers you enter. Estimates carry their own date because not every scan looks them up.
+  function zillowFacts(old, l, date) {
+    const z = { ...old, checked: date };
+    if (l.link.includes('zillow.com/')) z.link = l.link;
+    if (l.zillowRent || l.zillowValue) Object.assign(z, drop({ rent: l.zillowRent, value: l.zillowValue }), { estimated: date });
+    return z;
+  }
+  // A listing on the same street with the same house number, even if Zillow writes the address another way.
+  const sameSpot = (h, listings) => {
+    const [num, ...rest] = place(h).split('|')[0].split(' '), street = rest.filter(w => /^[a-z0-9]{3,}$/.test(w) && w !== num).sort((a, b) => b.length - a.length)[0];
+    return listings.some(l => l.zip === String(h.zip) && ` ${place(l).split('|')[0]} `.includes(` ${num} `) && (!street || place(l).includes(street)));
+  };
   const drop = o => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== ''));
 
   function mergeScan(homes, scan, assumptions) {
+    const saved = homes;
     const byId = {}, byPlace = {}, changes = {};
     for (const [id, h] of Object.entries(homes)) { if (zpid(h.link)) byId[zpid(h.link)] = id; byPlace[place(h)] = id; }
     const date = text(scan.date, 10), label = { active: 'Active', pending: 'Pending', gone: 'No longer listed' };
-    let added = 0, cuts = 0, checked = 0;
+    const seen = [];
+    let added = 0, cuts = 0, checked = 0, missing = 0;
     for (const raw of Array.isArray(scan.listings) ? scan.listings.slice(0, 1500) : []) {
       const l = tidy(raw || {}); if (!l.address) continue;
-      checked++;
+      checked++; seen.push(l);
       const status = `${label[l.state]} (Zillow, ${date})`, id = byId[zpid(l.link)] || byPlace[place(l)];
       if (id) {
-        const h = homes[id], next = { ...h, status };
+        const h = homes[id], next = { ...h, status, zillow: zillowFacts(h.zillow, l, date) };
         if (h.stage === 'Owned') continue;
         if (!h.link && l.link) next.link = l.link;
         if (l.price && l.price !== Number(h.price)) {
@@ -40,15 +55,23 @@
         changes[id] = drop(next);
         continue;
       }
-      if (l.state !== 'active' || !M.canScore(l)) continue;
-      const { state, ...rest } = l, home = drop({ ...rest, repairsPct: l.year && l.year < 1980 ? 10 : 8, status, stage: 'Scanned', added: date, isNew: true });
+      if (l.updateOnly || l.state !== 'active' || !M.canScore(l)) continue;
+      const { state, updateOnly, zillowRent, zillowValue, ...rest } = l, home = drop({ ...rest, zillow: zillowFacts({}, l, date), repairsPct: l.year && l.year < 1980 ? 10 : 8, status, stage: 'Scanned', added: date, isNew: true });
       // Only homes that pass, or would with 20% or less off, are worth adding.
       if (!['pass', 'near'].includes(M.score(home, assumptions).result)) continue;
       const nid = 'z' + (zpid(l.link) || place(l).replace(/[^a-z0-9]+/g, '-'));
       changes[nid] = home; byPlace[place(l)] = nid; if (zpid(l.link)) byId[zpid(l.link)] = nid;
       homes = { ...homes, [nid]: home }; added++;
     }
-    return { changes, checked, added, cuts };
+    // The scan can't see saved homes, so it says which ZIPs it read in full. A saved home missing from one is no longer an active listing.
+    const covered = Object.fromEntries((Array.isArray(scan.covered) ? scan.covered : []).map(c => [text(c?.zip, 5), Number(c?.maxPrice) || 0]));
+    for (const [id, h] of Object.entries(saved)) {
+      if (changes[id] || h.stage === 'Owned' || h.stage === 'Passed' || !/^(active|listed as of)/i.test(h.status || '')) continue;
+      // Near the price ceiling, a small increase could hide a home that is still for sale.
+      if (!(Number(h.price) > 0 && Number(h.price) <= covered[h.zip] * 0.9) || /\blot\b|land|manufactured|2 houses|house \+|\d fourplexes/i.test(h.type || '') || sameSpot(h, seen)) continue;
+      changes[id] = { ...h, status: `Not in Zillow's active listings (${date})`, zillow: { ...h.zillow, checked: date } }; missing++;
+    }
+    return { changes, checked, added, cuts, missing };
   }
   root.ScanMerge = { mergeScan, tidy, place };
   if (typeof module !== 'undefined') module.exports = root.ScanMerge;
