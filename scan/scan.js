@@ -22,9 +22,9 @@ async function call(url, options = {}) {
 
 (async () => {
   const [cmd, file] = process.argv.slice(2);
-  if (!process.env.RENTAL_SCAN_KEY) fail('RENTAL_SCAN_KEY is not set. Create it on the Weekly scan page and add it to the environment.');
+  if (!process.env.RENTAL_SCAN_KEY) fail('RENTAL_SCAN_KEY is not set. Create it on the Scan page and add it to the environment.');
   let key;
-  try { key = JSON.parse(Buffer.from(process.env.RENTAL_SCAN_KEY.trim(), 'base64').toString()); } catch (e) { fail('RENTAL_SCAN_KEY is damaged. Create a new one on the Weekly scan page.'); }
+  try { key = JSON.parse(Buffer.from(process.env.RENTAL_SCAN_KEY.trim(), 'base64').toString()); } catch (e) { fail('RENTAL_SCAN_KEY is damaged. Create a new one on the Scan page.'); }
   const { idToken } = await call(`${AUTH}/v1/accounts:signInWithPassword?key=${apiKey}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: key.e, password: key.p, returnSecureToken: true }) });
   const at = p => `${DB}/v1/projects/${PROJECT}/databases/(default)/documents/users/${key.o}/${p}`, headers = { authorization: `Bearer ${idToken}`, 'content-type': 'application/json' };
   if (cmd === 'areas') {
@@ -37,4 +37,4 @@ async function call(url, options = {}) {
     await call(at('scans/latest'), { method: 'PATCH', headers, body: JSON.stringify({ fields: { ranAt: { stringValue: new Date().toISOString() }, json: { stringValue: json } } }) });
     console.log(`Saved ${r.listings.length} listings.`);
   } else fail('Use: areas, or save <file>');
-})().catch(e => fail(/PASSWORD|CREDENTIAL|EMAIL/.test(e.message) ? 'The scan key no longer works. Create a new one on the Weekly scan page.' : e.status === 403 ? 'Firebase refused the scan. Either the key was replaced on the Weekly scan page, or the current firestore.rules are not published yet.' : e.message));
+})().catch(e => fail(/PASSWORD|CREDENTIAL|EMAIL/.test(e.message) ? 'The scan key no longer works. Create a new one on the Scan page.' : e.status === 403 ? 'Firebase refused the scan. Either the key was replaced on the Scan page, or the current firestore.rules are not published yet.' : e.message));

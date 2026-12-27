@@ -1,6 +1,7 @@
 // Turns a scan's listings into changes to the saved homes. Pure functions, tested with node --test.
 (function (root) {
   const M = root.Model || require('./model.js');
+  const S8 = root.Section8 || require('./section8.js');
   const words = { street: 'st', avenue: 'ave', drive: 'dr', road: 'rd', lane: 'ln', court: 'ct', circle: 'cir', place: 'pl', apt: '', unit: '', north: 'n', south: 's', east: 'e', west: 'w' };
   const zpid = link => /\/(\d+)_zpid/.exec(link || '')?.[1];
   const place = h => `${h.address || ''}`.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(' ').map(w => words[w] ?? w).filter(Boolean).join(' ') + '|' + (h.zip || '');
@@ -33,13 +34,15 @@
   };
   const drop = o => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== ''));
 
-  function mergeScan(homes, scan, assumptions) {
+  // section8: also keep homes that work as Section 8 rentals, and say how many clear the target that way.
+  function mergeScan(homes, scan, assumptions, { section8 = true } = {}) {
+    const voucher = h => section8 && S8.worthSaving(h, assumptions), clears = h => section8 && ['fit', 'check'].includes(S8.evaluate(h, assumptions).result);
     const saved = homes;
     const byId = {}, byPlace = {}, changes = {};
     for (const [id, h] of Object.entries(homes)) { if (zpid(h.link)) byId[zpid(h.link)] = id; byPlace[place(h)] = id; }
     const date = text(scan.date, 10), label = { active: 'Active', pending: 'Pending', gone: 'No longer listed' };
     const seen = [];
-    let added = 0, cuts = 0, checked = 0, missing = 0;
+    let added = 0, cuts = 0, checked = 0, missing = 0, vouchers = 0;
     for (const raw of Array.isArray(scan.listings) ? scan.listings.slice(0, 1500) : []) {
       const l = tidy(raw || {}); if (!l.address) continue;
       checked++; seen.push(l);
@@ -48,17 +51,20 @@
         const h = homes[id], next = { ...h, status, zillow: zillowFacts(h.zillow, l, date) };
         if (h.stage === 'Owned') continue;
         if (!h.link && l.link) next.link = l.link;
+        // The Section 8 check needs these. What you entered always stays.
+        for (const k of ['year', 'hoa', 'beds']) if ((h[k] === undefined || h[k] === null || h[k] === '') && l[k]) next[k] = l[k];
         if (l.price && l.price !== Number(h.price)) {
           Object.assign(next, { price: l.price, priceWas: h.price, priceChanged: date });
-          if (l.price < Number(h.price) && l.state === 'active' && (h.stage !== 'Passed' || M.score(next, assumptions).result === 'pass')) { next.isNew = true; cuts++; }
+          if (l.price < Number(h.price) && l.state === 'active' && (h.stage !== 'Passed' || M.score(next, assumptions).result === 'pass' || clears(next))) { next.isNew = true; cuts++; }
         }
         changes[id] = drop(next);
         continue;
       }
-      if (l.updateOnly || l.state !== 'active' || !M.canScore(l)) continue;
+      if (l.updateOnly || l.state !== 'active') continue;
       const { state, updateOnly, zillowRent, zillowValue, ...rest } = l, home = drop({ ...rest, zillow: zillowFacts({}, l, date), repairsPct: l.year && l.year < 1980 ? 10 : 8, status, stage: 'Scanned', added: date, isNew: true });
-      // Only homes that pass, or would with 20% or less off, are worth adding.
-      if (!['pass', 'near'].includes(M.score(home, assumptions).result)) continue;
+      // Only homes that pass either way, or would with 20% or less off, are worth adding.
+      if (!['pass', 'near'].includes(M.score(home, assumptions).result) && !voucher(home)) continue;
+      if (clears(home)) vouchers++;
       const nid = 'z' + (zpid(l.link) || place(l).replace(/[^a-z0-9]+/g, '-'));
       changes[nid] = home; byPlace[place(l)] = nid; if (zpid(l.link)) byId[zpid(l.link)] = nid;
       homes = { ...homes, [nid]: home }; added++;
@@ -71,7 +77,7 @@
       if (!(Number(h.price) > 0 && Number(h.price) <= covered[h.zip] * 0.9) || /\blot\b|land|manufactured|2 houses|house \+|\d fourplexes/i.test(h.type || '') || sameSpot(h, seen)) continue;
       changes[id] = { ...h, status: `Not in Zillow's active listings (${date})`, zillow: { ...h.zillow, checked: date } }; missing++;
     }
-    return { changes, checked, added, cuts, missing };
+    return { changes, checked, added, cuts, missing, vouchers };
   }
   root.ScanMerge = { mergeScan, tidy, place };
   if (typeof module !== 'undefined') module.exports = root.ScanMerge;

@@ -4,7 +4,7 @@
 // List a ZIP under covered only if its searches came back whole: totalMatchingCount equals displayResultsCount.
 // A ZIP in a search that was cut off is dropped from covered, so leave that file out once you've split the search.
 const fs = require('fs');
-const M = require('../model.js');
+const M = require('../model.js'), S8 = require('../section8.js');
 
 // HUD FY2026 Fair Market Rents by ZIP and bedrooms.
 const FMR = {
@@ -52,12 +52,15 @@ if (require.main === module) {
   fs.writeFileSync(outFile, JSON.stringify({ date: settings.date, covered: (settings.covered || []).filter(c => !cut.has(String(c.zip))), listings }, null, 1));
   console.log(`${listings.length} listings. Look closer at:`);
   const row = l => `${l.address}, ${l.zip} | ${l.type} ${l.beds || ''} | $${l.price}`;
-  const noRent = {};
+  const noRent = {}, voucher = [];
   for (const l of listings.filter(l => !l.updateOnly)) {
+    if (settings.section8 !== false) { const v = S8.evaluate(l, {}); if (v.r && v.off <= 0.25 && v.upkeep.level !== 'high') voucher.push([l, v]); }
     if (!l.rent) { if (l.type !== 'House') (noRent[l.address.replace(/ (apt|unit|#).*$/i, '')] ||= []).push(l); continue; }
     const { off } = M.score(l, {});
     if (off <= 0.25) console.log(`${row(l)} | needs ${Math.round(off * 100)}% off at $${l.rent} rent | ${l.link}`);
   }
+  if (voucher.length) console.log('Section 8 candidates. Find the year built and the rent estimate:');
+  for (const [l, v] of voucher) console.log(`${row(l)} | needs ${Math.round(v.off * 100)}% off at up to $${v.rent} rent | ${l.link}`);
   console.log('No rent yet, by building:');
   for (const [building, ls] of Object.entries(noRent)) console.log(`${building}, ${ls[0].zip} | ${ls.length} ${ls[0].type}, from $${Math.min(...ls.map(l => l.price))}${ls.length === 1 ? ` | ${ls[0].link}` : ''}`);
 }

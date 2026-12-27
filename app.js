@@ -1,5 +1,5 @@
 (function () {
-  const M = Model, S = Store.state;
+  const M = Model, S8 = Section8, S = Store.state;
   const $ = (q, el = document) => el.querySelector(q);
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const money = n => (n < 0 ? '-$' : '$') + Math.abs(Math.round(n)).toLocaleString('en-US');
@@ -12,9 +12,13 @@
   const STAGES = ['Scanned', 'Watching', 'Toured', 'Offered', 'Under contract', 'Owned', 'Passed'];
   const CITIES = ['Bryan', 'College Station', 'Other Brazos County'];
   const RESULTS = { pass: ['●', 'Clears target', 'pass'], near: ['◆', 'Within 20% off', 'near'], thin: ['○', 'Positive, under target', 'rest'], loss: ['▽', 'Loses money', 'rest'], unscored: ['–', 'Not scored', 'rest'] };
+  // Off the market, so not worth suggesting. The Section 8 filters for each result still show them.
+  const offMarket = h => /off market|pending|sold|no longer|not in zillow/i.test(h.status || '');
+  const S8_RESULTS = { fit: ['●', 'Good fit', 'pass'], check: ['○', 'Worth checking', 'pass'], near: ['◆', 'Within 20% off', 'near'], upkeep: ['▲', 'Too much upkeep', 'rest'], no: ['▽', "Doesn't pay", 'rest'], unscored: ['–', 'Missing details', 'rest'] };
+  const UPKEEP = { low: 'Low', medium: 'Medium', high: 'High', unknown: 'Unknown' };
   const SCAN_TYPES = ['House', 'Duplex', 'Triplex or fourplex', 'Condo or townhome', 'Manufactured'];
 
-  const assumptions = () => ({ ...M.DEFAULTS, ...S.meta.assumptions });
+  const assumptions = () => ({ ...M.DEFAULTS, ...S8.DEFAULTS, ...S.meta.assumptions });
   const homes = () => Object.entries(S.homes).map(([id, h]) => ({ id, ...h }));
   const strip = ({ id, ...h }) => h;
   const stageOf = h => STAGES.includes(h.stage) ? h.stage : 'Scanned';
@@ -36,11 +40,14 @@
   const zillowPanel = h => !h.zillow ? '' : `<h2 style="font-size:19px;margin-top:24px">What Zillow shows</h2><dl class="zillow"><dt>Status</dt><dd>${esc(h.status || 'Unknown')}</dd><dt>Last checked</dt><dd>${esc(h.zillow.checked)}</dd>${h.zillow.rent ? `<dt>Rent estimate</dt><dd>${zillowRent(h)}</dd>` : ''}${h.zillow.value ? `<dt>Home value estimate</dt><dd>${money(h.zillow.value)}</dd>` : ''}</dl>
       <p class="small">${h.zillow.estimated ? `Estimates from ${esc(h.zillow.estimated)}. They never replace the rent you enter.` : 'The scan looks up estimates only for homes close to your target.'}${/^https:\/\/www\.zillow\.com\//.test(h.zillow.link || '') ? ` <a href="${esc(h.zillow.link)}" target="_blank" rel="noopener noreferrer">See it on Zillow</a>` : ''}</p>`;
   const chip = k => { const [i, t, c] = RESULTS[k]; return `<span class="chip"><span aria-hidden="true" style="color:var(--${c});margin-right:6px">${i}</span>${t}</span>`; };
+  const s8chip = k => { const [i, t, c] = S8_RESULTS[k]; return `<span class="chip"><span aria-hidden="true" style="color:var(--${c});margin-right:6px">${i}</span>${t}</span>`; };
+  // Without a confirmed market rent, the Section 8 number is a ceiling.
+  const s8cash = v => `${v.market === null && !v.set ? 'up to ' : ''}${cash(v.r.cashFlow)}`;
   const options = (list, on) => list.map(o => `<option${o === on ? ' selected' : ''}>${esc(o)}</option>`).join('');
 
   // ---- state that belongs to this visit ----
   const blank = () => ({ city: 'Bryan', stage: 'Watching' });
-  let ui = { view: '', q: '', result: '', stage: '', sort: 'cash', shown: 25, draft: blank(), draftId: null, dirty: false, touched: {}, stepHome: '' };
+  let ui = { view: '', q: '', result: '', stage: '', sort: 'cash', s8: '', shown: 25, draft: blank(), draftId: null, dirty: false, touched: {}, stepHome: '' };
   let toastTimer, merging = '';
   window.claude?.hot?.snapshot?.(() => ({ ui }));
 
@@ -57,29 +64,31 @@
   // ---- Homes ----
   function scored() {
     const a = assumptions();
-    return homes().map(h => ({ h, ...M.score(h, a) }));
+    return homes().map(h => ({ h, ...M.score(h, a), v: S8.evaluate(h, a) }));
   }
 
   function filtered(list) {
     const words = ui.q.toLowerCase().split(/\s+/).filter(Boolean);
-    const out = list.filter(({ h, result }) =>
+    const out = list.filter(({ h, result, v }) =>
       words.every(w => `${h.address} ${where(h)} ${h.type} ${h.notes || ''}`.toLowerCase().includes(w)) &&
       (!ui.result || result === ui.result) &&
+      (!ui.s8 || (ui.s8 === 'works' ? ['fit', 'check', 'near'].includes(v.result) && !offMarket(h) && stageOf(h) !== 'Owned' : v.result === ui.s8)) &&
       (ui.stage === 'new' ? h.isNew : ui.stage ? stageOf(h) === ui.stage : stageOf(h) !== 'Passed'));
     const low = -Infinity, by = {
-      cash: x => x.r ? -x.r.cashFlow : Infinity, off: x => x.off ?? Infinity,
+      cash: x => x.r ? -x.r.cashFlow : Infinity, s8: x => x.v.r ? -x.v.r.cashFlow : Infinity, off: x => x.off ?? Infinity,
       price: x => M.num(x.h.price, Infinity), rent: x => -M.num(x.h.rent, low), recent: x => -(Date.parse(x.h.added) || 0),
     }[ui.sort];
     return out.sort((x, y) => { const a = by(x), b = by(y); return a === b ? String(x.h.address).localeCompare(String(y.h.address)) : a - b; });
   }
 
   function homesView() {
-    const list = scored(), can = list.filter(x => x.r && stageOf(x.h) !== 'Passed'), target = assumptions().target;
+    const list = scored(), can = list.filter(x => x.r && stageOf(x.h) !== 'Passed'), can8 = list.filter(x => !['Passed', 'Owned'].includes(stageOf(x.h)) && !offMarket(x.h)), target = assumptions().target;
     if (!list.length) return `<h1>Save your first home</h1><div class="empty"><p>Paste a listing link, price and rent, and you'll see the monthly cash flow and the most you can pay.</p>
       <div class="row"><button class="primary" data-act="new">Add a home</button><a class="btn" href="#assumptions">${'Restore a backup'}</a></div></div>`;
-    const pass = can.filter(x => x.result === 'pass').length;
+    const pass = can.filter(x => x.result === 'pass').length, s8 = k => can8.filter(x => x.v.result === k).length;
     const stars = list.filter(x => x.h.star).sort((a, b) => (a.h.rank ?? 99) - (b.h.rank ?? 99));
     return `<h1><mark>${pass} of ${can.length}</mark> homes clear${pass === 1 ? 's' : ''} ${money(target)} a month at asking</h1>
+      <p class="sub">For sale now as Section 8 rentals: ${s8('fit')} good ${s8('fit') === 1 ? 'fit' : 'fits'}, ${s8('check')} worth checking, ${s8('near')} within 20% off. <button class="link" data-act="show-s8">Show them</button></p>
       <div class="row"><button class="primary" data-act="new">Add a home</button></div>
       <div id="plot"></div>
       <h2>Shortlist</h2><p class="sub">Offers are yours to change. Everything else recalculates.</p>
@@ -87,14 +96,14 @@
       <h2>All homes</h2><div id="list-tools"></div><div id="homes-list"></div>`;
   }
 
-  function card({ h, r }) {
+  function card({ h, r, v }) {
     const offer = M.num(h.offer, M.num(h.price)), o = M.canScore(h) ? M.analyze(h, assumptions(), offer) : null;
     const below = o && h.price > 0 ? 1 - offer / h.price : 0;
     return `<article class="card" data-id="${esc(h.id)}"><div><h3><button data-act="open">${esc(h.address)}</button></h3><small>${esc(where(h))} · ${esc(facts(h))}</small></div>
       ${o ? `<div><div class="big">${cash(o.cashFlow)}<span class="small"> /mo at your offer</span></div>
         <span class="small">${o.cashFlow >= o.target ? 'Clears your target' : 'Under your target'}${o.badYear < 0 ? `, ${money(o.badYear)} in a bad year` : ''}</span></div>` : '<p>Add a price and rent to score this home.</p>'}
       <label>Your offer<input class="fill" type="number" inputmode="numeric" min="0" step="500" data-act="offer" value="${esc(h.offer ?? h.price)}"></label>
-      <dl><dt>Asking</dt><dd>${h.price ? money(h.price) : 'Not set'}${h.priceWas > h.price ? ` <small>was ${money(h.priceWas)}</small>` : ''}</dd>${o ? `<dt>${below < 0 ? 'Above' : 'Below'} asking</dt><dd>${pct(Math.abs(below), 0)}</dd><dt>At asking price</dt><dd>${cash(r.cashFlow)}</dd><dt>Most you can pay</dt><dd>${money(o.walkAway)}</dd><dt>Cash to close</dt><dd>${money(o.cashToClose)}</dd>` : ''}${h.zillow?.rent ? `<dt>Zillow rent estimate</dt><dd>${zillowRent(h)}</dd>` : ''}</dl>
+      <dl><dt>Asking</dt><dd>${h.price ? money(h.price) : 'Not set'}${h.priceWas > h.price ? ` <small>was ${money(h.priceWas)}</small>` : ''}</dd>${o ? `<dt>${below < 0 ? 'Above' : 'Below'} asking</dt><dd>${pct(Math.abs(below), 0)}</dd><dt>At asking price</dt><dd>${cash(r.cashFlow)}</dd><dt>Most you can pay</dt><dd>${money(o.walkAway)}</dd><dt>Cash to close</dt><dd>${money(o.cashToClose)}</dd>` : ''}${h.zillow?.rent ? `<dt>Zillow rent estimate</dt><dd>${zillowRent(h)}</dd>` : ''}<dt>Section 8 at asking</dt><dd>${v.r ? s8cash(v) : S8_RESULTS[v.result][1]}</dd></dl>
       ${h.status ? `<small>${esc(h.status)}</small>` : ''}<div class="row" style="margin-top:auto"><select aria-label="Stage for ${esc(h.address)}" data-act="stage" style="flex:1 1 130px;width:auto">${options(STAGES, stageOf(h))}</select>${listing(h)}</div></article>`;
   }
 
@@ -104,19 +113,21 @@
     return `<div class="stages">${b('', 'All active', all.length - count('Passed'))}${fresh ? b('new', 'New and price cuts', fresh) : ''}${STAGES.map(s => b(s, s, count(s))).join('')}</div>
       <div class="row"><label>Search<input id="q" type="search" placeholder="Address, ZIP, type or note" value="${esc(ui.q)}"></label>
       <label>Result<select id="f-result"><option value="">Any result</option>${Object.entries(RESULTS).map(([k, v]) => `<option value="${k}"${ui.result === k ? ' selected' : ''}>${v[1]}</option>`).join('')}</select></label>
-      <label>Sort by<select id="f-sort">${[['cash', 'Best cash flow'], ['off', 'Smallest discount needed'], ['price', 'Lowest price'], ['rent', 'Highest rent'], ['recent', 'Newest added']].map(([k, t]) => `<option value="${k}"${ui.sort === k ? ' selected' : ''}>${t}</option>`).join('')}</select></label></div>`;
+      <label>Section 8<select id="f-s8"><option value="">Any</option><option value="works"${ui.s8 === 'works' ? ' selected' : ''}>For sale and could work</option>${Object.entries(S8_RESULTS).map(([k, v]) => `<option value="${k}"${ui.s8 === k ? ' selected' : ''}>${v[1]}</option>`).join('')}</select></label>
+      <label>Sort by<select id="f-sort">${[['cash', 'Best cash flow'], ['s8', 'Best Section 8 cash flow'], ['off', 'Smallest discount needed'], ['price', 'Lowest price'], ['rent', 'Highest rent'], ['recent', 'Newest added']].map(([k, t]) => `<option value="${k}"${ui.sort === k ? ' selected' : ''}>${t}</option>`).join('')}</select></label></div>`;
   }
 
   function listRows() {
     const rows = filtered(scored()), a = assumptions();
     if (!rows.length) return '<p style="margin-top:20px">No homes match. Clear the search or pick another stage.</p>';
-    return `<table id="homes-table" style="margin-top:14px"><thead><tr><th>Home</th><th class="n">Asking</th><th class="n">Rent</th><th class="n">Cash flow</th><th class="n">Most you can pay for ${signed(a.target)}</th><th>Result at asking</th><th>Stage</th></tr></thead><tbody>
-      ${rows.slice(0, ui.shown).map(({ h, r, result, off }) => `<tr data-id="${esc(h.id)}">
+    return `<table id="homes-table" style="margin-top:14px"><thead><tr><th>Home</th><th class="n">Asking</th><th class="n">Rent</th><th class="n">Cash flow</th><th class="n">Most you can pay for ${signed(a.target)}</th><th>Result at asking</th><th>Section 8 at asking</th><th>Stage</th></tr></thead><tbody>
+      ${rows.slice(0, ui.shown).map(({ h, r, result, off, v }) => `<tr data-id="${esc(h.id)}">
         <td class="full"><div style="display:flex;gap:4px"><button class="star" data-act="star" aria-pressed="${!!h.star}" aria-label="Shortlist ${esc(h.address)}">${h.star ? '★' : '☆'}</button><div style="padding-top:8px"><button class="name" data-act="open">${esc(h.address)}</button> ${h.isNew ? `<span class="tag">${h.priceWas > h.price ? 'Price cut' : 'New'}</span>` : ''}<br><small>${esc(where(h))} · ${esc(facts(h))}<br>${esc(h.status || '')}</small> ${listing(h)}</div></div></td>
         <td class="n" data-l="Asking">${h.price ? money(h.price) : '–'}${h.priceWas > h.price ? `<br><small>was ${money(h.priceWas)}</small>` : ''}</td><td class="n" data-l="Rent">${h.rent ? money(h.rent) : '–'}${h.zillow?.rent ? `<br><small>Zillow ${zillowRent(h)}</small>` : ''}</td>
         <td class="n" data-l="Cash flow"><b>${r ? cash(r.cashFlow) : '–'}</b></td>
         <td class="n" data-l="Most you can pay">${r ? `${money(r.walkAway)}<br><small>${off > 0 ? pct(off, 0) + ' off' : 'at or above asking'}</small>` : '–'}</td>
         <td data-l="Result">${chip(result)}</td>
+        <td data-l="Section 8">${s8chip(v.result)}${v.r ? `<br><small>${s8cash(v)} /mo</small>` : ''}</td>
         <td data-l="Stage"><select aria-label="Stage for ${esc(h.address)}" data-act="stage">${options(STAGES, stageOf(h))}</select></td></tr>`).join('')}</tbody></table>
       <div class="row" style="margin-top:14px"><span class="small">Showing ${Math.min(ui.shown, rows.length)} of ${rows.length}</span>${rows.length > ui.shown ? '<button data-act="more">Show 25 more</button>' : ''}</div>`;
   }
@@ -227,18 +238,30 @@
           <div class="fields">${F('downPct', 'Down payment (%)', { def: a.downPct })}${F('rate', 'Interest rate (%)', { def: a.rate })}${F('pointsPct', 'Loan points (%)', { def: a.pointsPct })}${F('closingPct', 'Closing costs (%)', { def: a.closingPct })}
           ${F('vacancyPct', 'Vacancy (% of rent)', { def: a.vacancyPct })}${F('repairsPct', 'Repairs (% of rent)', { def: a.repairsPct, hint: 'Older homes: 8-10' })}${F('capexPct', 'Big-item reserve (% of rent)', { def: a.capexPct, hint: 'Roof, HVAC, water heater' })}${F('mgmtPct', 'Property manager (%)', { def: a.mgmtPct, hint: 'Try 10 to see if you could hire out' })}
           ${F('insurance', 'Insurance per year ($)', { def: 'Estimated' })}${F('utilities', 'Utilities you pay per month ($)', { def: 0 })}${F('otherIncome', 'Other income per month ($)', { def: 0 })}</div></details>
-        <details${ui.draftId ? ' open' : ''}><summary>Tracking</summary><div class="fields"><label>Stage<select class="fill" id="d-stage" data-field="stage">${options(STAGES, stageOf(h))}</select></label>${F('type', 'Type', { text: 'text' })}${F('beds', 'Beds / baths or units', { text: 'text' })}${F('year', 'Year built')}${F('status', 'Listing status', { text: 'text' })}${F('rentBasis', 'Where the rent number came from', { text: 'text' })}
+        <details${M.has(h.s8Rent) || h.upkeep ? ' open' : ''}><summary>Section 8 settings for this home</summary><div class="fields">${F('s8Rent', 'Section 8 rent, all units ($)', { def: 'Estimated', hint: 'Use the rent BVCOG approves, once you have it' })}<label>Upkeep<select class="fill" id="d-upkeep" data-field="upkeep">${[['', 'Judge by age and notes'], ['low', 'Low, checked it myself'], ['medium', 'Medium'], ['high', 'High']].map(([k, t]) => `<option value="${k}"${(h.upkeep || '') === k ? ' selected' : ''}>${t}</option>`).join('')}</select></label></div></details>
+        <details${ui.draftId ? ' open' : ''}><summary>Tracking</summary><div class="fields"><label>Stage<select class="fill" id="d-stage" data-field="stage">${options(STAGES, stageOf(h))}</select></label>${F('type', 'Type', { text: 'text' })}${F('beds', 'Beds / baths', { text: 'text', hint: 'Several units: 2 x 3/2' })}${F('year', 'Year built')}${F('status', 'Listing status', { text: 'text' })}${F('rentBasis', 'Where the rent number came from', { text: 'text' })}
           <label class="wide">Notes<textarea class="fill" id="d-notes" data-field="notes">${esc(h.notes || '')}</textarea></label></div></details>
         <div class="row"><button class="primary" data-act="save">${ui.draftId ? 'Save changes' : 'Save home'}</button><button data-act="new">New calculation</button>${ui.draftId ? '<button data-act="delete">Delete home</button>' : ''}${ui.draftId ? listing(h) : ''}</div>${ui.draftId ? zillowPanel(S.homes[ui.draftId] || h) : ''}
       </div><section class="out" id="out" aria-label="Results" aria-live="polite"></section></div>
       <div id="below"></div>`;
   }
 
+  function section8Panel(v, h, price) {
+    const line = (t, x) => `<dt>${t}</dt><dd>${x}</dd>`, list = v.missing.length ? v.missing : v.checks;
+    const why = { fit: 'It clears your target and should need little upkeep.', check: 'The money works, but confirm the points below first.', near: `It clears your target at ${v.r ? money(v.r.walkAway) : ''} or less.`, upkeep: 'The money could work, but the house may need more upkeep than you want.', no: 'It would need more than 20% off to clear your target.', unscored: 'Fill in what\'s missing to check this home.' }[v.result];
+    return `<h2>As a Section 8 rental</h2><p>${s8chip(v.result)}. ${why}</p>
+      ${v.r ? `<div class="cards"><div class="card"><h3>Monthly cash flow at ${money(price)}</h3><div class="big">${s8cash(v)}</div><dl>${line('Rent to you', money(v.rent))}${h.rent ? line('Rent in the regular model', money(h.rent)) : ''}${line('Most you can pay for ' + signed(v.r.target), money(v.r.walkAway))}${line('Bad year', cash(v.r.badYear))}${line('Cash needed, with the wait for the first payment', money(v.cashNeeded))}</dl></div>
+      <div class="card"><h3>${v.set ? 'Rent you entered' : 'How the rent is worked out'}</h3>${v.set ? `<p>${money(v.set)} a month for the whole property.</p>` : `<dl>${line('Section 8 limit', money(v.standard))}${line('Utilities the tenant pays', money(-v.utilities))}${line('Market rent', v.market === null ? 'Not known' : money(v.market))}</dl><small>${v.capped ? 'Held to the market rent, which is lower than the limit.' : 'The limit less utilities.'} Change the limits on the <a href="#assumptions">Assumptions</a> page.</small>`}</div>
+      <div class="card"><h3>Upkeep: ${UPKEEP[v.upkeep.level]}</h3><small>${esc(v.upkeep.why)}.</small></div></div>` : ''}
+      ${list.length ? `<ul class="checks">${list.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}`;
+  }
+
   function results() {
     const out = $('#out'); if (!out) return;
     const h = ui.draft, a = assumptions();
-    if (!M.canScore(h)) { out.innerHTML = '<p style="margin:0">Enter an asking price and a rent to see the numbers.</p>'; $('#below').innerHTML = ''; return; }
-    const price = M.num(h.offer) > 0 ? Number(h.offer) : Number(h.price), r = M.analyze(h, a, price), ask = M.analyze(h, a, h.price);
+    const price = M.num(h.offer) > 0 ? Number(h.offer) : M.num(h.price);
+    if (!M.canScore(h)) { out.innerHTML = '<p style="margin:0">Enter an asking price and a rent to see the numbers.</p>'; $('#below').innerHTML = price > 0 ? section8Panel(S8.evaluate(h, a, price), h, price) : ''; return; }
+    const r = M.analyze(h, a, price), ask = M.analyze(h, a, h.price);
     const [k, text] = M.verdict(r), line = (t, v, c = '') => `<dt class="${c}">${t}</dt><dd class="${c}">${v}</dd>`;
     out.innerHTML = `<div class="small">Monthly cash flow at ${money(price)}</div><div class="big" style="font-size:44px">${cash(r.cashFlow)}</div>
       <p class="verdict"><span aria-hidden="true" style="color:var(--${RESULTS[k][2]})">${RESULTS[k][0]}</span> ${text}</p>
@@ -246,10 +269,10 @@
       ${line('Rent and other income', money(r.rent + r.other), 'total')}${line('Mortgage', money(-r.mortgage))}${line('Property tax', money(-r.tax))}${line('Insurance', money(-r.insurance))}${line('Vacancy', money(-r.vacancy))}${line('Repairs and reserve', money(-r.repairs - r.capex))}${r.mgmt ? line('Property manager', money(-r.mgmt)) : ''}${r.fixed ? line('HOA and utilities', money(-r.fixed)) : ''}
       ${line('Cash-on-cash return', pct(r.cashOnCash), 'total')}${line('Cap rate', pct(r.capRate))}${line('Debt coverage (DSCR)', r.dscr.toFixed(2))}${line('Rent-to-price (1% rule)', pct(r.rentToPrice, 2))}${line('Break-even rent', money(r.breakEvenRent))}</dl>`;
 
-    const loans = M.LOANS.map(l => ({ l, r: M.analyze({ ...h, downPct: l.downPct, rate: l.rate, pointsPct: l.pointsPct }, a, price) }));
+    const v = S8.evaluate(h, a, price), loans = M.LOANS.map(l => ({ l, r: M.analyze({ ...h, downPct: l.downPct, rate: l.rate, pointsPct: l.pointsPct }, a, price) }));
     const near = (v, s) => Math.max(s, Math.round(v / s) * s);
     const ps = [.7, .8, .9, 1, 1.1].map(f => near(price * f, 1000)), rs = [.8, .9, 1, 1.1, 1.2].map(f => near(r.rent * f, 25));
-    $('#below').innerHTML = `<h2>Ways to finance it</h2><p class="sub">Estimated December 2026 investor rates. Replace them with real quotes.</p>
+    $('#below').innerHTML = `${section8Panel(v, h, price)}<h2>Ways to finance it</h2><p class="sub">Estimated December 2026 investor rates. Replace them with real quotes.</p>
       <div class="cards">${loans.map(({ l, r: x }) => `<div class="card"><h3>${l.name}</h3><div class="big">${cash(x.cashFlow)}<span class="small"> /mo</span></div><dl><dt>Rate</dt><dd>${l.rate}%${l.pointsPct ? ` + ${l.pointsPct} pts` : ''}</dd><dt>Cash to close</dt><dd>${money(x.cashToClose)}</dd></dl><small>${l.note}</small></div>`).join('')}</div>
       <h2>If price or rent moves</h2><p class="sub">Monthly cash flow. Darker blue clears your target, light blue is positive, grey loses money.</p>
       <div class="scroll"><table class="grid"><tr><th>Price / rent</th>${rs.map(v => `<th>${money(v)}</th>`).join('')}</tr>${ps.map(p => `<tr><th>${money(p)}</th>${rs.map(v => { const c = M.analyze({ ...h, rent: v }, a, p).cashFlow; return `<td class="${c >= a.target ? 'p' : c >= 0 ? 't' : 'l'}">${signed(c)}</td>`; }).join('')}</tr>`).join('')}</table></div>`;
@@ -265,18 +288,31 @@
       ${group(STEPS[0])}<h2>For one home</h2>${active.length ? `<label style="max-width:420px">Home<select id="step-home">${active.map(h => `<option value="${esc(h.id)}"${h.id === ui.stepHome ? ' selected' : ''}>${esc(h.address)} (${stageOf(h)})</option>`).join('')}</select></label>${STEPS.slice(1).map(group).join('')}` : '<p>Star a home or move it to Watching to track its steps here.</p>'}`;
   }
 
-  // ---- Weekly scan ----
-  const scan = () => ({ areas: [], maxPrice: '', minBeds: '', types: [], ...S.meta.scan });
+  // ---- Scan ----
+  const scan = () => ({ areas: [], maxPrice: '', minBeds: '', types: [], section8: true, ...S.meta.scan });
   let shownKey = '';
+  // The scan runs in Claude, which a web page can't start on its own. The button opens Claude with the request copied.
+  const SCAN_REQUEST = 'Run the "Weekly rental deal scan" scheduled task now.';
+  const scanLink = text => { let u; try { u = new URL(String(text || '').trim()); } catch (e) { return ''; } return u.protocol === 'https:' && u.hostname === 'claude.ai' && !u.username && !u.port ? u.href : ''; };
+  const clock = at => new Date(at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  function scanNowPanel(s) {
+    if (S.mode === 'local') return '';
+    const link = scanLink(S.meta.scanNow?.link), asked = S.meta.scanNow?.askedAt, waiting = asked && !(Date.parse(S.scans.latest?.ranAt) > asked) && Date.now() - asked < 864e5;
+    return `<section class="found" style="margin-top:20px"><h2 style="margin-top:0">Scan now</h2><p>Uses the settings below. This opens Claude with the request already copied. Paste it, send it, and the results show up here when the scan finishes.</p>
+      <div class="row"><a class="btn primary" id="scan-now" href="${esc(link || 'https://claude.ai/code')}" target="_blank" rel="noopener noreferrer">Open Claude to scan</a></div>
+      <p class="small" style="margin-top:10px">${waiting ? `You opened a scan request ${esc(clock(asked))}. No results have come back since. ` : ''}Request that gets copied: ${esc(SCAN_REQUEST)}</p>
+      ${s.areas.some(a => a.on) ? '' : '<p class="small"><b>No areas are turned on below.</b> The scan will use its six starting ZIPs in Bryan and College Station.</p>'}
+      <details${link ? '' : ' open'}><summary>Your Claude project link</summary><label>Open your project in Claude and copy the page address<input class="fill" id="scan-link" type="url" data-act="scan-link" value="${esc(link)}" placeholder="https://claude.ai/code/project/..."></label></details></section>`;
+  }
   function mergeLatest() {
     const latest = S.scans.latest;
     if (!Store.ready() || S.mode === 'local' || !latest?.ranAt || latest.ranAt === S.meta.scanState?.ranAt || latest.ranAt === merging) return;
     merging = latest.ranAt;
     let data; try { data = JSON.parse(latest.json); } catch (e) { return; }
-    const m = ScanMerge.mergeScan(S.homes, data, assumptions());
+    const m = ScanMerge.mergeScan(S.homes, data, assumptions(), { section8: scan().section8 });
     attempt(Promise.all(Object.entries(m.changes).map(([id, h]) => Store.saveHome(id, h)))
-      .then(() => Store.saveMeta('scanState', { ranAt: latest.ranAt, date: data.date, checked: m.checked, added: m.added, cuts: m.cuts, missing: m.missing })),
-    m.added || m.cuts || m.missing ? `Weekly scan: ${m.added} new, ${m.cuts} price ${m.cuts === 1 ? 'cut' : 'cuts'}, ${m.missing} no longer active.` : '');
+      .then(() => Store.saveMeta('scanState', { ranAt: latest.ranAt, date: data.date, checked: m.checked, added: m.added, cuts: m.cuts, missing: m.missing, vouchers: m.vouchers })),
+    m.added || m.cuts || m.missing ? `Scan: ${m.added} new, ${m.cuts} price ${m.cuts === 1 ? 'cut' : 'cuts'}, ${m.missing} no longer active.${m.vouchers ? ` ${m.vouchers} of the new ones could rent through Section 8.` : ''}` : '');
   }
   function scanKeyPanel() {
     if (S.mode !== 'account') return '';
@@ -285,14 +321,17 @@
     return `<h2>Scan key</h2><p>${k ? `Created ${esc(k.created)}. A new key replaces it.` : 'The scan needs a key to read these areas and send back listings. The key can\'t open your homes or offers.'}</p><button data-act="make-key"${k ? '' : ' class="primary"'}>${k ? 'Replace key' : 'Create scan key'}</button>`;
   }
   function scanView() {
-    const s = scan(), fresh = homes().filter(h => h.isNew).length, last = S.meta.scanState;
-    return `<h1>Weekly scan</h1><p>Claude checks new listings in these areas, runs each one through your model, and adds the ones that clear your target or would with 20% or less off. It also checks the homes you've saved against Zillow: price, whether they're still for sale, and rent and value estimates for the ones close to your target.</p>
+    const s = scan(), fresh = homes().filter(h => h.isNew).length, last = S.meta.scanState, when = last?.ranAt ? clock(last.ranAt) : last?.date;
+    return `<h1>Scan</h1><p>Claude checks new listings in these areas, runs each one through your model, and adds the ones that clear your target or would with 20% or less off. It also checks the homes you've saved against Zillow: price, whether they're still for sale, and rent and value estimates for the ones close to your target.</p>
       ${S.mode === 'local' ? '<p class="empty">These areas are saved only in this browser, so the scan can\'t read them.</p>' : ''}
-      <p class="small">${last ? `Last scan ${esc(last.date)}: ${last.checked} listings checked, ${last.added} added, ${last.cuts} price ${last.cuts === 1 ? 'cut' : 'cuts'}${last.missing ? `, ${last.missing} no longer active` : ''}.` : 'No scan has run yet.'}${fresh ? ` <a href="#homes">${fresh} new to review</a>` : ''}</p>
+      <p class="small">${last ? `Last scan ${esc(when)}: ${last.checked} listings checked, ${last.added} added${last.vouchers ? ` (${last.vouchers} could rent through Section 8)` : ''}, ${last.cuts} price ${last.cuts === 1 ? 'cut' : 'cuts'}${last.missing ? `, ${last.missing} no longer active` : ''}.` : 'No scan has run yet.'}${fresh ? ` <a href="#homes">${fresh} new to review</a>` : ''}</p>
+      ${scanNowPanel(s)}
+      <h2>Weekly scan</h2><p>Runs by itself every Monday morning with these same settings.</p>
       <h2>Areas to scan</h2><div class="areas">${s.areas.map(a => `<div class="area" data-area="${esc(a.id)}"><input type="checkbox" data-act="area-on"${a.on ? ' checked' : ''} aria-label="Scan ${esc(a.name)}"><input class="fill" data-act="area-name" value="${esc(a.name)}" aria-label="City or neighborhood"><input class="fill z" data-act="area-zip" value="${esc(a.zip || '')}" placeholder="ZIP (optional)" aria-label="ZIP for ${esc(a.name)}"><button data-act="area-del" aria-label="Remove ${esc(a.name)}">Remove</button></div>`).join('') || '<p>No areas yet. Add a city, ZIP or neighborhood.</p>'}</div>
       <form id="area-form" class="row"><label>City or neighborhood<input class="fill" id="area-name" required placeholder="Navasota"></label><label>ZIP (optional)<input class="fill" id="area-zip" inputmode="numeric" placeholder="77868"></label><button class="primary" style="align-self:flex-end">Add area</button></form>
       <h2>What to look for</h2><div class="fields"><label>Highest asking price ($)<input class="fill" id="scan-max" type="number" min="0" step="5000" data-act="scan-set" data-key="maxPrice" value="${esc(s.maxPrice)}" placeholder="No limit"></label><label>Fewest bedrooms<input class="fill" id="scan-beds" type="number" min="0" data-act="scan-set" data-key="minBeds" value="${esc(s.minBeds)}" placeholder="Any"></label></div>
-      <div class="row">${SCAN_TYPES.map(t => `<label class="row" style="flex:none;min-height:44px;gap:8px"><input type="checkbox" style="margin:0" data-act="scan-type" value="${t}"${s.types.includes(t) ? ' checked' : ''}>${t}</label>`).join('')}</div>${scanKeyPanel()}`;
+      <div class="row">${SCAN_TYPES.map(t => `<label class="row" style="flex:none;min-height:44px;gap:8px"><input type="checkbox" style="margin:0" data-act="scan-type" value="${t}"${s.types.includes(t) ? ' checked' : ''}>${t}</label>`).join('')}</div>
+      <h2>Section 8</h2><label class="row" style="min-height:44px;gap:10px;flex-wrap:nowrap"><input type="checkbox" data-act="scan-s8"${s.section8 ? ' checked' : ''}>Also add homes that work as Section 8 rentals</label><p class="small">Same target, loan and costs as your regular model, using the rent a voucher would pay. Homes that need a lot of upkeep are left out.</p>${scanKeyPanel()}`;
   }
 
   // ---- Portfolio ----
@@ -333,6 +372,10 @@
       <h2>Loan</h2><div class="fields">${f('downPct', 'Down payment (%)')}${f('rate', 'Interest rate (%)', 'Estimate for investor loans, Dec 2026')}${f('termYears', 'Loan term (years)')}${f('closingPct', 'Closing costs (%)')}${f('pointsPct', 'Loan points (%)')}${f('miPct', 'Mortgage insurance (% a year)')}</div>
       <h2>Running costs</h2><div class="fields">${f('vacancyPct', 'Vacancy (% of rent)')}${f('repairsPct', 'Repairs (% of rent)')}${f('capexPct', 'Big-item reserve (% of rent)')}${f('mgmtPct', 'Property manager (%)', '0 means you manage it')}${f('insPerSqft', 'Insurance per sq ft per year ($)', 'Placeholder until you get quotes')}${f('insMin', 'Lowest insurance per year ($)')}${f('makeReady', 'Repairs before renting ($)')}</div>
       <h2>Property tax rates</h2><div class="fields">${f('taxBryan', 'Bryan (%)', 'Partly estimated. Check BCAD')}${f('taxCollegeStation', 'College Station (%)', '2026 city rates')}${f('taxOther', 'Other Brazos County (%)', 'Estimate. Check the exact parcel')}</div>
+      <h2>Section 8</h2><p>Rent limits by ZIP, utilities included. These are HUD's 2027 Fair Market Rents until you enter the numbers from <a href="https://www.bvcog.org/programs/housing-choice-voucher-program" target="_blank" rel="noopener noreferrer">BVCOG's 2027 Payment Standard</a>.</p>
+      <div class="scroll"><table class="limits"><thead><tr><th>ZIP</th>${[1, 2, 3, 4].map(n => `<th>${n} bed${n === 4 ? ' or more' : ''}</th>`).join('')}</tr></thead><tbody>${[...new Set([...Object.keys(S8.STANDARDS), ...Object.keys(a.s8Rents || {})])].map(z => `<tr><th>${esc(z)}</th>${[1, 2, 3, 4].map(n => `<td><input class="fill" type="number" min="0" data-act="s8-rent" data-zip="${esc(z)}" data-key="${n}" id="s8-${esc(z)}-${n}" aria-label="${esc(z)}, ${n} bedrooms" value="${esc(S8.standard(z, n, a) ?? '')}"></td>`).join('')}</tr>`).join('')}</tbody></table></div>
+      <p class="small" style="margin-top:18px">Utilities the tenant pays each month come off that limit. These are rough guesses. BVCOG publishes its own on the same page.</p>
+      <div class="fields">${f('s8Util1', '1 bedroom ($)')}${f('s8Util2', '2 bedrooms ($)')}${f('s8Util3', '3 bedrooms ($)')}${f('s8Util4', '4 or more ($)')}${f('s8WaitWeeks', 'Weeks before the first payment', 'Inspection and paperwork. Adds to the cash you need')}${f('s8LowYear', 'Low upkeep means built in or after')}</div>
       <button data-act="reset">Reset to starting values</button>
       ${lookupSetup()}
       <h2>Where your data lives</h2>${where}
@@ -351,8 +394,8 @@
   }
   function csv() {
     const cell = v => { let s = String(v ?? ''); if (/^[=+@\t\r]|^-(?![\d.]+$)/.test(s)) s = "'" + s; return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-    const head = ['Address', 'City', 'ZIP', 'Type', 'Beds/units', 'Sq ft', 'Year', 'Asking', 'Offer', 'Rent', 'HOA', 'Cash flow at asking', 'Most you can pay', 'Result', 'Stage', 'Status', 'Notes', 'Link'];
-    return [head, ...filteredAll().map(({ h, r, result }) => [h.address, h.city, h.zip, h.type, h.beds, h.sqft, h.year, h.price, h.offer, h.rent, h.hoa, r && Math.round(r.cashFlow), r && Math.round(r.walkAway), RESULTS[result][1], stageOf(h), h.status, h.notes, h.link])].map(r => r.map(cell).join(',')).join('\r\n');
+    const head = ['Address', 'City', 'ZIP', 'Type', 'Beds/units', 'Sq ft', 'Year', 'Asking', 'Offer', 'Rent', 'HOA', 'Cash flow at asking', 'Most you can pay', 'Result', 'Section 8', 'Section 8 cash flow', 'Section 8 upkeep', 'Stage', 'Status', 'Notes', 'Link'];
+    return [head, ...filteredAll().map(({ h, r, result, v }) => [h.address, h.city, h.zip, h.type, h.beds, h.sqft, h.year, h.price, h.offer, h.rent, h.hoa, r && Math.round(r.cashFlow), r && Math.round(r.walkAway), RESULTS[result][1], S8_RESULTS[v.result][1], v.r && Math.round(v.r.cashFlow), UPKEEP[v.upkeep.level], stageOf(h), h.status, h.notes, h.link])].map(r => r.map(cell).join(',')).join('\r\n');
   }
   const filteredAll = () => scored().sort((a, b) => (b.r?.cashFlow ?? -1e9) - (a.r?.cashFlow ?? -1e9));
 
@@ -438,6 +481,10 @@
 
   // ---- events ----
   document.addEventListener('click', e => {
+    if (e.target.closest('#scan-now')) {
+      navigator.clipboard.writeText(SCAN_REQUEST).then(() => toast('Request copied. Paste it in Claude and send.', null, 9000), () => toast('Copy the request text under the button, then paste it in Claude.', null, 9000));
+      attempt(Store.saveMeta('scanNow', { ...S.meta.scanNow, askedAt: Date.now() }));
+    }
     const dot = e.target.closest('circle[data-id]');
     if (dot) return open(dot.dataset.id);
     const b = e.target.closest('button[data-act]'); if (!b) return;
@@ -457,6 +504,7 @@
     }
     if (act === 'star') { const h = S.homes[id]; patchHome(id, { star: !h.star, ...(!h.star && stageOf(h) === 'Scanned' ? { stage: 'Watching' } : {}) }); }
     if (act === 'filter-stage') { ui.stage = b.dataset.key; ui.shown = 25; $('#list-tools').innerHTML = listTools(); $('#homes-list').innerHTML = listRows(); $(`[data-act=filter-stage][data-key="${ui.stage}"]`)?.focus(); }
+    if (act === 'show-s8') { ui.s8 = 'works'; ui.stage = ''; ui.result = ''; ui.q = ''; ui.sort = 's8'; ui.shown = 25; $('#list-tools').innerHTML = listTools(); $('#homes-list').innerHTML = listRows(); $('#f-s8').focus(); }
     if (act === 'more') { ui.shown += 25; $('#homes-list').innerHTML = listRows(); }
     if (act === 'area-del') { const s = scan(), a = b.closest('[data-area]').dataset.area; const before = S.meta.scan; attempt(Store.saveMeta('scan', { ...s, areas: s.areas.filter(x => x.id !== a) }), 'Area removed.', () => attempt(Store.saveMeta('scan', before))); }
     if (act === 'reset') { const before = S.meta.assumptions || {}; attempt(Store.saveMeta('assumptions', {}).then(draw), 'Assumptions reset.', () => attempt(Store.saveMeta('assumptions', before).then(draw))); }
@@ -484,6 +532,7 @@
     const t = e.target, act = t.dataset.act, id = t.closest('[data-id]')?.dataset.id, key = t.dataset.key;
     const n = t.type === 'number' ? (t.value === '' ? null : Number(t.value)) : t.value;
     if (t.id === 'f-result') { ui.result = t.value; ui.shown = 25; $('#homes-list').innerHTML = listRows(); }
+    if (t.id === 'f-s8') { ui.s8 = t.value; ui.shown = 25; $('#homes-list').innerHTML = listRows(); }
     if (t.id === 'f-sort') { ui.sort = t.value; $('#homes-list').innerHTML = listRows(); }
     if (t.id === 'step-home') { ui.stepHome = t.value; draw(); }
     if (t.id === 'restore' && t.files[0]) { restore(t.files[0]); t.value = ''; }
@@ -497,6 +546,17 @@
       if (n === null || (key === 'termYears' && n <= 0)) { t.value = assumptions()[key]; return; }
       attempt(Store.saveMeta('assumptions', { ...S.meta.assumptions, [key]: n }), 'Saved.');
     }
+    if (act === 's8-rent') {
+      const zip = t.dataset.zip, all = S.meta.assumptions?.s8Rents || {};
+      if (!(n > 0)) { t.value = S8.standard(zip, key, assumptions()) ?? ''; return; }
+      attempt(Store.saveMeta('assumptions', { ...S.meta.assumptions, s8Rents: { ...all, [zip]: { ...all[zip], [key]: n } } }), 'Saved.');
+    }
+    if (act === 'scan-link') {
+      const link = scanLink(t.value);
+      if (t.value.trim() && !link) { toast('Paste a link that starts with https://claude.ai/'); return; }
+      attempt(Store.saveMeta('scanNow', { ...S.meta.scanNow, link }), link ? 'Link saved.' : 'Link removed.');
+    }
+    if (act === 'scan-s8') attempt(Store.saveMeta('scan', { ...scan(), section8: t.checked }));
     if (act === 'scan-set') attempt(Store.saveMeta('scan', { ...scan(), [key]: n ?? '' }));
     if (act === 'scan-type') { const s = scan(); attempt(Store.saveMeta('scan', { ...s, types: t.checked ? [...s.types, t.value] : s.types.filter(x => x !== t.value) })); }
     if (/^area-(on|name|zip)$/.test(act || '')) {

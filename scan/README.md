@@ -1,4 +1,6 @@
-# Weekly scan
+# Scan
+
+The same steps run every Monday and when the person asks for a scan from the dashboard's Scan page.
 
 1. Get the areas and limits: `NODE_USE_ENV_PROXY=1 node scan/scan.js areas`. Skip areas with `on: false`.
 2. Search Zillow with the connector (`zillow_property_search`), one ZIP or a few small ones at a time (`"name": "77803, TX"`). Set `homeTypes` to singleFamily, multiFamily, condo and townhome, `salePrice.max` to 400000, and `exclude` to pending, underContract and contingent. Search up to $400,000 even if `maxPrice` is lower, so saved homes above it still get checked.
@@ -10,9 +12,16 @@
    - The connector gives no HOA, year built, days listed or pending status, and it can't look up a listed home by address. For the few homes that matter, open the listing page. Don't give a condo or townhome a `rent` until you know its HOA (`hoa`).
    - If the connector isn't available, read the area's list pages instead, for example `https://www.zillow.com/bryan-tx-77803/`, then `.../2_p/`. Leave `covered` empty, and say in the report that the connector was missing.
    - Never guess a price, an address, a rent or a status. Leave out what you couldn't read.
-6. Hand it in: `NODE_USE_ENV_PROXY=1 node scan/scan.js save /tmp/results.json`. Don't commit results.
+6. **Section 8.** Unless `section8` is `false` in the settings, step 4 also prints Section 8 candidates. For each one:
+   - Open the listing page for the year built and set `year`. The dashboard treats homes built before 1978 as too much upkeep, and leaves a home with no year as "Worth checking".
+   - Put signs of heavy repairs in `notes` in the listing's own terms (as-is, fixer, needs repairs, foundation issues). Those words mark a home as high upkeep.
+   - Set `zillowRent` as in step 5. A voucher can't pay more than market rent, and Fair Market Rent alone isn't proof of it. If the ZIP has no Fair Market Rent in `from-zillow.js`, use the estimate as `rent`.
+   - For duplexes to fourplexes, write `beds` as `2 x 3/2`, and only if you know each unit's size. Without that the home can't be checked.
+   - Add `hoa` for condos and townhomes (`0` counts as unknown here).
+   - In the report, name the homes that clear the target as Section 8 rentals apart from the regular ones, and say what still needs confirming.
+7. Hand it in: `NODE_USE_ENV_PROXY=1 node scan/scan.js save /tmp/results.json`. Don't commit results.
 
-The dashboard adds listings that pass or need 20% or less off, updates prices on saved homes, flags price cuts, marks saved homes that are no longer active, and shows Zillow's estimates beside the person's own numbers. The scan can't read saved homes, so all of that matching happens in the person's browser.
+The dashboard adds listings that pass or need 20% or less off in the regular model or the Section 8 model (`section8.js`), updates prices on saved homes, flags price cuts, marks saved homes that are no longer active, and shows Zillow's estimates beside the person's own numbers. The scan can't read saved homes, so all of that matching happens in the person's browser.
 
 Two-to-four-unit rents have run $725-$900 per 2-bed unit in 77801, below Fair Market Rent, so use comps there.
 
