@@ -8,12 +8,13 @@ test('reads bedrooms per unit', () => {
     assert.deepEqual(S8.unitsOf({ beds, type }), want, beds);
 });
 test('rent is the limit less utilities, held to market rent', () => {
-  assert.equal(check().rent, 1705 - 215);
+  assert.equal(check().rent, 1705 - 386);
   assert.deepEqual([check({ rent: 1200 }).rent, check({ rent: 1200 }).capped], [1200, true]);
-  assert.equal(check({ beds: '2 x 2/1', type: 'Duplex', rent: 5000 }).rent, 2 * (1231 - 170));
+  assert.equal(check({ beds: '2 x 2/1', type: 'Duplex', rent: 5000 }).rent, 2 * (1231 - 294));
   assert.equal(check({ s8Rent: 1450 }).rent, 1450);
-  assert.equal(check({}, { s8Limit3: 1600, s8Util3: 150 }).rent, 1450);
-  assert.deepEqual(['77845', '77868'].map(zip => check({ zip, rent: 5000 }).rent), [1705 - 215, 1262 - 215]);
+  assert.equal(check({}, { s8Limit3: 1600 }).rent, 1600 - 386);
+  assert.deepEqual([check({ s8Utilities: 228 }).rent, check({ s8Utilities: 0 }).rent], [1705 - 228, 1500]);
+  assert.deepEqual(['77845', '77868'].map(zip => check({ zip, rent: 5000 }).rent), [1705 - 386, 1262 - 386]);
 });
 test('uses the same loan, costs and target as the regular model', () => {
   const v = check({ rent: 1200 }), r = M.analyze({ ...home, rent: 1200 }, {});
@@ -28,7 +29,7 @@ test('sorts homes by money and upkeep', () => {
   assert.equal(check({ price: 90000, year: 1950, upkeep: 'low' }).result, 'fit');
   assert.equal(check({ price: 90000, notes: 'Sold as-is' }).result, 'upkeep');
   assert.equal(check({ price: 300000 }).result, 'no');
-  const near = check({ price: 115000 }); assert.equal(near.result, 'near'); assert.ok(near.off > 0 && near.off <= 0.2);
+  const near = check({ price: 105000 }); assert.equal(near.result, 'near'); assert.ok(near.off > 0 && near.off <= 0.2);
 });
 test('Fair Market Rent and a current lease are not proof of market rent', () => {
   for (const rentBasis of ['Fair Market Rent (ZIP)', 'Section 8 FMR (ZIP)', 'Existing lease to 10/2027']) assert.equal(check({ price: 90000, rentBasis }).market, null);
@@ -40,7 +41,7 @@ test('says what is missing instead of guessing', () => {
   assert.equal(check({ type: 'Condo', hoa: 0, price: 90000 }).result, 'fit');
 });
 test('a scan adds homes that work only for Section 8, unless that is off', () => {
-  const l = { ...home, price: 90000, rent: undefined, state: 'active' }, scan = { date: '2026-12-28', listings: [l] };
+  const l = { ...home, price: 80000, rent: undefined, state: 'active' }, scan = { date: '2026-12-28', listings: [l] };
   const on = mergeScan({}, scan, {}), off = mergeScan({}, scan, {}, { section8: false });
   assert.deepEqual([on.added, on.vouchers, off.added, off.vouchers], [1, 1, 0, 0]);
 });
@@ -48,4 +49,7 @@ test('a scan fills a missing year but keeps one you entered', () => {
   const scan = { date: '2026-12-28', listings: [{ ...home, year: 2001, state: 'active' }] };
   assert.equal(mergeScan({ a: { ...home, year: '' } }, scan, {}).changes.a.year, 2001);
   assert.equal(mergeScan({ a: home }, scan, {}).changes.a.year, 1995);
+});
+test('utility allowances match BVCOG\'s June 2026 all-electric totals', () => {
+  assert.deepEqual([S8.allowance('house', 3), S8.allowance('duplex', 2), S8.allowance('townhome', 2), S8.allowance('apartment', 2), S8.allowance('house', 6)], [386, 294, 288, 264, 465]);
 });

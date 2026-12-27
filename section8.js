@@ -12,8 +12,17 @@
     77864: { 1: 775, 2: 1014, 3: 1404, 4: 1548 }, // Madisonville, Madison County
     77833: { 1: 963, 2: 1260, 3: 1516, 4: 1694 }, // Brenham, Washington County
   };
-  // Monthly utilities the tenant pays, by bedrooms, are a rough guess until BVCOG's schedule is entered.
-  const DEFAULTS = { ...LIMITS, s8Util1: 130, s8Util2: 170, s8Util3: 215, s8Util4: 260, s8WaitWeeks: 6, s8LowYear: 1990 };
+  // BVCOG's utility allowances for Brazos County, June 1, 2026, for 1 to 4 bedrooms. Power is heating, cooking, air
+  // conditioning, hot water and other electric in an all-electric home (gas adds up to about $25). The owner supplies the
+  // stove and refrigerator. Other counties' amounts differ, so enter those on the home.
+  const POWER = { house: [129, 180, 228, 278], duplex: [122, 165, 206, 248], townhome: [124, 159, 195, 230], apartment: [104, 135, 166, 196], manufactured: [136, 177, 217, 257] };
+  const WATER_SEWER_TRASH = [104, 129, 158, 187];
+  function kindOf(home) {
+    const t = String(home.type || '');
+    return /mobile|manufactured/i.test(t) ? 'manufactured' : /town/i.test(t) ? 'townhome' : /condo|apartment/i.test(t) ? 'apartment' : /plex|multi/i.test(t) ? 'duplex' : 'house';
+  }
+  const allowance = (kind, beds) => POWER[kind][Math.min(beds, 4) - 1] + WATER_SEWER_TRASH[Math.min(beds, 4) - 1];
+  const DEFAULTS = { ...LIMITS, s8WaitWeeks: 6, s8LowYear: 1990 };
   const LEAD_YEAR = 1978;
   const FIXER = /\b(reo|auction|as[- ]is|fixer|tear ?down|teardown|handyman|cash only|needs (work|repairs?|rehab|updating)|foundation (issues?|problems?|repairs?))\b/i;
   const MANY = /plex|multi|units?\b|\bhouses\b|\+/i;
@@ -68,7 +77,7 @@
         if (each.some(v => !v)) missing.push(`No Section 8 limit is saved for ZIP ${home.zip || '(none)'}. Check the ZIP, or enter a Section 8 rent for this home.`);
         else {
           full = each.reduce((t, v) => t + v, 0);
-          utilities = units.reduce((t, b) => t + M.num(a[`s8Util${Math.min(b, 4)}`]), 0);
+          utilities = M.has(home.s8Utilities) ? Number(home.s8Utilities) : units.reduce((t, b) => t + allowance(kindOf(home), b), 0);
           market = marketRent(home, units.length);
           rent = Math.max(0, Math.min(full - utilities, market ?? Infinity));
         }
@@ -90,6 +99,6 @@
   }
   const worthSaving = (home, a) => ['fit', 'check', 'near'].includes(evaluate(home, a).result);
 
-  root.Section8 = { DEFAULTS, evaluate, unitsOf, marketRent, upkeepOf, standard, worthSaving };
+  root.Section8 = { DEFAULTS, POWER, allowance, evaluate, unitsOf, marketRent, upkeepOf, standard, worthSaving };
   if (typeof module !== 'undefined') module.exports = root.Section8;
 })(typeof window !== 'undefined' ? window : globalThis);
