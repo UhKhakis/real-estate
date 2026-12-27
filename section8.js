@@ -3,25 +3,23 @@
 (function (root) {
   const M = root.Model || require('./model.js');
 
-  // HUD FY2027 Fair Market Rents by ZIP and bedrooms, utilities included. These stand in for BVCOG's own payment
-  // standards, which go on the Assumptions page (saved there as s8Rents, in this shape).
-  const STANDARDS = {
-    77801: { 1: 980, 2: 1070, 3: 1490, 4: 1770 }, 77802: { 1: 1230, 2: 1340, 3: 1860, 4: 2210 },
-    77803: { 1: 1040, 2: 1130, 3: 1560, 4: 1860 }, 77807: { 1: 1150, 2: 1250, 3: 1730, 4: 2060 },
-    77808: { 1: 1190, 2: 1290, 3: 1790, 4: 2130 }, 77840: { 1: 1070, 2: 1160, 3: 1610, 4: 1910 },
-    77845: { 1: 1170, 2: 1270, 3: 1760, 4: 2100 },
+  // BVCOG's FY2027 payment standards by bedrooms, utilities included, for vouchers signed from December 1, 2026.
+  // Brazos, Burleson and Robertson counties share one set, which the Assumptions page can change.
+  const LIMITS = { s8Limit1: 1130, s8Limit2: 1231, s8Limit3: 1705, s8Limit4: 2033 };
+  const MAIN_ZIPS = /^(7780[1-8]|7784[0-5]|77862|77866|77881|77836|77859)$/;
+  const OTHER_ZIPS = {
+    77868: { 1: 827, 2: 1038, 3: 1262, 4: 1495 }, // Navasota, Grimes County
+    77864: { 1: 775, 2: 1014, 3: 1404, 4: 1548 }, // Madisonville, Madison County
+    77833: { 1: 963, 2: 1260, 3: 1516, 4: 1694 }, // Brenham, Washington County
   };
   // Monthly utilities the tenant pays, by bedrooms, are a rough guess until BVCOG's schedule is entered.
-  const DEFAULTS = { s8Util1: 130, s8Util2: 170, s8Util3: 215, s8Util4: 260, s8WaitWeeks: 6, s8LowYear: 1990 };
+  const DEFAULTS = { ...LIMITS, s8Util1: 130, s8Util2: 170, s8Util3: 215, s8Util4: 260, s8WaitWeeks: 6, s8LowYear: 1990 };
   const LEAD_YEAR = 1978;
   const FIXER = /\b(reo|auction|as[- ]is|fixer|tear ?down|teardown|handyman|cash only|needs (work|repairs?|rehab|updating)|foundation (issues?|problems?|repairs?))\b/i;
   const MANY = /plex|multi|units?\b|\bhouses\b|\+/i;
 
   const settings = a => ({ ...DEFAULTS, ...a });
-  function standard(zip, beds, a) {
-    const n = Math.min(beds, 4), own = a?.s8Rents?.[zip]?.[n];
-    return M.has(own) ? Number(own) : STANDARDS[zip]?.[n];
-  }
+  const standard = (zip, beds, a) => MAIN_ZIPS.test(zip) ? M.num(settings(a)[`s8Limit${Math.min(beds, 4)}`]) : OTHER_ZIPS[zip]?.[Math.min(beds, 4)];
 
   // Bedrooms in each unit: "3/2" is [3], "2 x 3/2" is [3, 3]. Null when the text doesn't say.
   function unitsOf(home) {
@@ -67,7 +65,7 @@
       if (!units) missing.push('Add bedrooms, like 3/2. For several units, write 2 x 3/2.');
       else {
         const each = units.map(b => standard(home.zip, b, a));
-        if (each.some(v => !v)) missing.push(`Add Section 8 rents for ZIP ${home.zip || '(none)'}, or a Section 8 rent for this home.`);
+        if (each.some(v => !v)) missing.push(`No Section 8 limit is saved for ZIP ${home.zip || '(none)'}. Check the ZIP, or enter a Section 8 rent for this home.`);
         else {
           full = each.reduce((t, v) => t + v, 0);
           utilities = units.reduce((t, b) => t + M.num(a[`s8Util${Math.min(b, 4)}`]), 0);
@@ -92,6 +90,6 @@
   }
   const worthSaving = (home, a) => ['fit', 'check', 'near'].includes(evaluate(home, a).result);
 
-  root.Section8 = { STANDARDS, DEFAULTS, evaluate, unitsOf, marketRent, upkeepOf, standard, worthSaving };
+  root.Section8 = { DEFAULTS, evaluate, unitsOf, marketRent, upkeepOf, standard, worthSaving };
   if (typeof module !== 'undefined') module.exports = root.Section8;
 })(typeof window !== 'undefined' ? window : globalThis);

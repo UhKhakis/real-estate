@@ -372,9 +372,9 @@
       <h2>Loan</h2><div class="fields">${f('downPct', 'Down payment (%)')}${f('rate', 'Interest rate (%)', 'Estimate for investor loans, Dec 2026')}${f('termYears', 'Loan term (years)')}${f('closingPct', 'Closing costs (%)')}${f('pointsPct', 'Loan points (%)')}${f('miPct', 'Mortgage insurance (% a year)')}</div>
       <h2>Running costs</h2><div class="fields">${f('vacancyPct', 'Vacancy (% of rent)')}${f('repairsPct', 'Repairs (% of rent)')}${f('capexPct', 'Big-item reserve (% of rent)')}${f('mgmtPct', 'Property manager (%)', '0 means you manage it')}${f('insPerSqft', 'Insurance per sq ft per year ($)', 'Placeholder until you get quotes')}${f('insMin', 'Lowest insurance per year ($)')}${f('makeReady', 'Repairs before renting ($)')}</div>
       <h2>Property tax rates</h2><div class="fields">${f('taxBryan', 'Bryan (%)', 'Partly estimated. Check BCAD')}${f('taxCollegeStation', 'College Station (%)', '2026 city rates')}${f('taxOther', 'Other Brazos County (%)', 'Estimate. Check the exact parcel')}</div>
-      <h2>Section 8</h2><p>Rent limits by ZIP, utilities included. These are HUD's 2027 Fair Market Rents until you enter the numbers from <a href="https://www.bvcog.org/programs/housing-choice-voucher-program" target="_blank" rel="noopener noreferrer">BVCOG's 2027 Payment Standard</a>.</p>
-      <div class="scroll"><table class="limits"><thead><tr><th>ZIP</th>${[1, 2, 3, 4].map(n => `<th>${n} bed${n === 4 ? ' or more' : ''}</th>`).join('')}</tr></thead><tbody>${[...new Set([...Object.keys(S8.STANDARDS), ...Object.keys(a.s8Rents || {})])].map(z => `<tr><th>${esc(z)}</th>${[1, 2, 3, 4].map(n => `<td><input class="fill" type="number" min="0" data-act="s8-rent" data-zip="${esc(z)}" data-key="${n}" id="s8-${esc(z)}-${n}" aria-label="${esc(z)}, ${n} bedrooms" value="${esc(S8.standard(z, n, a) ?? '')}"></td>`).join('')}</tr>`).join('')}</tbody></table></div>
-      <p class="small" style="margin-top:18px">Utilities the tenant pays each month come off that limit. These are rough guesses. BVCOG publishes its own on the same page.</p>
+      <h2>Section 8</h2><p>The most a voucher covers each month, utilities included. These are <a href="https://www.bvcog.org/programs/housing-choice-voucher-program" target="_blank" rel="noopener noreferrer">BVCOG's 2027 payment standards</a> for Brazos County, the same in every ZIP.</p>
+      <div class="fields">${f('s8Limit1', '1 bedroom ($)')}${f('s8Limit2', '2 bedrooms ($)')}${f('s8Limit3', '3 bedrooms ($)')}${f('s8Limit4', '4 or more ($)')}</div>
+      <p class="small">Utilities the tenant pays each month come off that limit. These are rough guesses until BVCOG's utility allowances are entered.</p>
       <div class="fields">${f('s8Util1', '1 bedroom ($)')}${f('s8Util2', '2 bedrooms ($)')}${f('s8Util3', '3 bedrooms ($)')}${f('s8Util4', '4 or more ($)')}${f('s8WaitWeeks', 'Weeks before the first payment', 'Inspection and paperwork. Adds to the cash you need')}${f('s8LowYear', 'Low upkeep means built in or after')}</div>
       <button data-act="reset">Reset to starting values</button>
       ${lookupSetup()}
@@ -545,11 +545,6 @@
     if (act === 'assume') {
       if (n === null || (key === 'termYears' && n <= 0)) { t.value = assumptions()[key]; return; }
       attempt(Store.saveMeta('assumptions', { ...S.meta.assumptions, [key]: n }), 'Saved.');
-    }
-    if (act === 's8-rent') {
-      const zip = t.dataset.zip, all = S.meta.assumptions?.s8Rents || {};
-      if (!(n > 0)) { t.value = S8.standard(zip, key, assumptions()) ?? ''; return; }
-      attempt(Store.saveMeta('assumptions', { ...S.meta.assumptions, s8Rents: { ...all, [zip]: { ...all[zip], [key]: n } } }), 'Saved.');
     }
     if (act === 'scan-link') {
       const link = scanLink(t.value);
