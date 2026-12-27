@@ -79,3 +79,6 @@ summary{cursor:pointer;font-weight:700;padding:12px 0}
 .found{border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:22px}.found p{margin:0 0 10px}.found h3{margin:12px 0 0}.pair{gap:12px 40px;margin:12px 0}
 .comps{list-style:none;margin:0 0 12px;padding:0}.comps li{display:flex;justify-content:space-between;gap:14px;padding:10px 0;border-bottom:1px solid var(--line)}.comps b{white-space:nowrap;flex:none}.comps small{display:block}
 .setup{padding-left:22px;max-width:68ch}.setup li{margin-bottom:8px}
+.link{all:unset;cursor:pointer;color:var(--link);text-decoration:underline;font-weight:600}.link:focus-visible{outline:3px solid var(--pass);outline-offset:2px}
+.checks{max-width:68ch;margin:14px 0;padding-left:22px}.checks li{margin-bottom:6px}
+.limits{max-width:640px}.limits th,.limits td{padding:5px 8px 5px 0;border:0}.limits input{min-width:78px}

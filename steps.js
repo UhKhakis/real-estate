@@ -19,6 +19,12 @@ window.STEPS = [
     ['comps', 'Confirm rent with 3 local comps or a property manager', 'Zillow, Rentometer, a local manager', '$0', 'Rent is the biggest driver. If it comes in lower, renegotiate or walk.'],
     ['section8', 'Check Section 8 rules if you want voucher tenants', 'BVCOG Housing, 979-595-2800', '$0', 'Units must pass inspection before payments start.'],
   ] },
+  { group: 'If you rent through Section 8', items: [
+    ['s8rent', 'Ask BVCOG what rent it would approve for this address', 'BVCOG Housing, 979-595-2800', '$0', 'Enter it on the home as its Section 8 rent. It replaces the estimate.'],
+    ['s8comps', 'Save 3 rents from similar homes without vouchers', 'Zillow, a local manager', '$0', "BVCOG won't approve more than similar homes rent for."],
+    ['s8check', 'Walk the house with the inspection checklist', 'You, or your inspector', '$0', 'Fix what fails before you ask for the inspection. No payments start until it passes.'],
+    ['s8contract', 'Pass inspection, then sign the lease and payment contract', 'You, the tenant and BVCOG', '$0', "Don't let the tenant move in on voucher rent before both are signed."],
+  ] },
   { group: 'To close', items: [
     ['appraisal', 'Appraisal', 'Your lender orders it', '$500-$900, more for 2-4 units', 'If it comes in low, use it to push the price down.'],
     ['title', 'Title, survey, final walkthrough, wire closing funds', 'Title company', 'Part of closing costs', 'Confirm wiring instructions by phone. Wire fraud is common at closing.'],
