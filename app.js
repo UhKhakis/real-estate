@@ -206,11 +206,12 @@
   }
   function lookupSetup() {
     if (S.mode !== 'account') return '';
-    const on = service(), form = `<form id="service-form" class="row"><label>Service link<input class="fill" id="service-url" inputmode="url" autocapitalize="off" autocomplete="off" required placeholder="rental-address-lookup.yourname.workers.dev" value="${esc(on)}"></label><button class="primary" style="align-self:flex-end">${on ? 'Check link' : 'Connect'}</button></form>`;
+    const on = service(), form = `<form id="service-form" class="row"><label>Service link<input class="fill" id="service-url" inputmode="url" autocapitalize="off" autocomplete="off" required placeholder="address-lookup.yourname.workers.dev" value="${esc(on)}"></label><button class="primary" style="align-self:flex-end">${on ? 'Check link' : 'Connect'}</button></form>`;
     return `<h2>Address lookup</h2>${on ? `<p>Connected. Type an address on the <a href="#calculator">Calculator</a> page to fill in the details, value and rent.</p><p class="small">${usageLine()}</p>${form}`
       : `<ol class="setup"><li>In the <a href="https://app.rentcast.io/app/api" target="_blank" rel="noopener noreferrer">RentCast API dashboard</a>, pick the free Developer plan and create an API key.</li>
-      <li><a href="https://deploy.workers.cloudflare.com/?url=https://github.com/uhkhakis/real-estate/tree/main/lookup-service" target="_blank" rel="noopener noreferrer">Set up the lookup service on Cloudflare</a>. It's free. Paste the key there, and enter ${esc(S.user)} as the owner email.</li>
-      <li>Copy the link Cloudflare gives you, ending in workers.dev, and paste it here.</li></ol>${form}`}`;
+      <li>In <a href="https://dash.cloudflare.com/?to=/:account/workers-and-pages" target="_blank" rel="noopener noreferrer">Cloudflare</a>, create a free Worker from the Hello World template. Click Edit code, replace everything with <a href="https://github.com/uhkhakis/real-estate/blob/main/lookup-service/worker.js" target="_blank" rel="noopener noreferrer">this code</a>, and deploy.</li>
+      <li>In the Worker's Settings, under Variables and Secrets, add two secrets: RENTCAST_API_KEY (your key) and OWNER_EMAIL (${esc(S.user)}).</li>
+      <li>Copy the Worker's link, ending in workers.dev, and paste it here.</li></ol>${form}`}`;
   }
 
   function calculatorView() {
