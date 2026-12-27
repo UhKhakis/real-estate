@@ -8,11 +8,12 @@ test('reads bedrooms per unit', () => {
     assert.deepEqual(S8.unitsOf({ beds, type }), want, beds);
 });
 test('rent is the limit less utilities, held to market rent', () => {
-  assert.equal(check().rent, 1560 - 215);
+  assert.equal(check().rent, 1705 - 215);
   assert.deepEqual([check({ rent: 1200 }).rent, check({ rent: 1200 }).capped], [1200, true]);
-  assert.equal(check({ beds: '2 x 2/1', type: 'Duplex', rent: 5000 }).rent, 2 * (1130 - 170));
+  assert.equal(check({ beds: '2 x 2/1', type: 'Duplex', rent: 5000 }).rent, 2 * (1231 - 170));
   assert.equal(check({ s8Rent: 1450 }).rent, 1450);
-  assert.equal(check({}, { s8Rents: { 77803: { 3: 1700 } }, s8Util3: 100 }).rent, 1500);
+  assert.equal(check({}, { s8Limit3: 1600, s8Util3: 150 }).rent, 1450);
+  assert.deepEqual(['77845', '77868'].map(zip => check({ zip, rent: 5000 }).rent), [1705 - 215, 1262 - 215]);
 });
 test('uses the same loan, costs and target as the regular model', () => {
   const v = check({ rent: 1200 }), r = M.analyze({ ...home, rent: 1200 }, {});
