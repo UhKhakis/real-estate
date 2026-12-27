@@ -21,6 +21,14 @@ The same steps run every Monday and when the person asks for a scan from the das
    - In the report, name the homes that clear the target as Section 8 rentals apart from the regular ones, and say what still needs confirming.
 7. Hand it in: `NODE_USE_ENV_PROXY=1 node scan/scan.js save /tmp/results.json`. Don't commit results.
 
+## Homes the person asks for
+
+When they ask to save a particular home, write one JSON object with `date`, `address`, `city`, `zip`, `type`, `beds`, `sqft`, `year`, `price`, `notes` and `link`, then run `NODE_USE_ENV_PROXY=1 node scan/scan.js add home.json`. Add `"use": "live"` if they might live there, so it isn't scored as a rental. The dashboard saves and stars it, whatever the model says. Outside Brazos County, set `city` to `Outside Brazos County` and put the town in `address`.
+
+Step 1 of the scan prints these homes under `watch`. If one is in a ZIP the scan doesn't cover, look it up and add it to the results with `updateOnly: true`, so its price stays current.
+
+## What the dashboard does with results
+
 The dashboard adds listings that pass or need 20% or less off in the regular model or the Section 8 model (`section8.js`), updates prices on saved homes, flags price cuts, marks saved homes that are no longer active, and shows Zillow's estimates beside the person's own numbers. The scan can't read saved homes, so all of that matching happens in the person's browser.
 
 Two-to-four-unit rents have run $725-$900 per 2-bed unit in 77801, below Fair Market Rent, so use comps there.

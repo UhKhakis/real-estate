@@ -1,5 +1,5 @@
 const test = require('node:test'), assert = require('node:assert');
-const { mergeScan } = require('../scan-merge.js');
+const { mergeScan, saveRequested } = require('../scan-merge.js');
 const base = { address: '10 Example Street', city: 'Bryan', zip: '77803', price: 100000, rent: 1400, year: 1990, state: 'active', link: 'https://www.zillow.com/homedetails/10/111_zpid/' };
 const run = (homes, ...listings) => mergeScan(homes, { date: '2026-12-28', listings }, {});
 
@@ -44,4 +44,11 @@ test('connector results become listings', () => {
   const out = convert({ results: [r('1 A St', 'singleFamily', 150000), r('22 B St', 'condo', 90000), r('Plan', 'singleFamily', 300000, 'community'), r('No price', 'singleFamily', 0), r('333 Cc St', 'singleFamily', 250000)] }, { maxPrice: 200000 });
   assert.deepEqual(out.map(l => [l.address, l.rent, l.updateOnly]), [['1 A St', 1610, undefined], ['22 B St', undefined, undefined], ['333 Cc St', 1610, true]]);
   assert.equal(out[0].link, 'https://www.zillow.com/homedetails/x/6_zpid');
+});
+test('a home you asked for is saved and starred even if it would fail as a rental', () => {
+  const ask = { ...base, date: '2026-12-28', price: 900000, rent: undefined, city: 'Outside Brazos County', use: 'live' };
+  const h = saveRequested({}, [ask]).z111;
+  assert.deepEqual([h.star, h.use, h.stage, h.price, h.city], [true, 'live', 'Watching', 900000, 'Outside Brazos County']);
+  const saved = saveRequested({ a: { ...base, rent: 1500, stage: 'Toured', notes: 'mine' } }, [ask]);
+  assert.deepEqual([Object.keys(saved), saved.a.rent, saved.a.stage, saved.a.notes, saved.a.price, saved.a.star], [['a'], 1500, 'Toured', 'mine', 100000, true]);
 });
