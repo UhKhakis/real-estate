@@ -10,8 +10,10 @@
   const newId = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
   const STAGES = ['Scanned', 'Watching', 'Toured', 'Offered', 'Under contract', 'Owned', 'Passed'];
-  const CITIES = ['Bryan', 'College Station', 'Other Brazos County'];
-  const RESULTS = { pass: ['●', 'Clears target', 'pass'], near: ['◆', 'Within 20% off', 'near'], thin: ['○', 'Positive, under target', 'rest'], loss: ['▽', 'Loses money', 'rest'], unscored: ['–', 'Not scored', 'rest'] };
+  const CITIES = ['Bryan', 'College Station', 'Other Brazos County', 'Outside Brazos County'];
+  const RESULTS = { pass: ['●', 'Clears target', 'pass'], near: ['◆', 'Within 20% off', 'near'], thin: ['○', 'Positive, under target', 'rest'], loss: ['▽', 'Loses money', 'rest'], unscored: ['–', 'Not scored', 'rest'], live: ['★', 'Potential primary residence', 'near'] };
+  // A home you might live in is kept on the list but never judged as a rental.
+  const toLive = h => h.use === 'live';
   // Off the market, so not worth suggesting. The Section 8 filters for each result still show them.
   const offMarket = h => /off market|pending|sold|no longer|not in zillow/i.test(h.status || '');
   const S8_RESULTS = { fit: ['●', 'Good fit', 'pass'], check: ['○', 'Worth checking', 'pass'], near: ['◆', 'Within 20% off', 'near'], upkeep: ['▲', 'Too much upkeep', 'rest'], no: ['▽', "Doesn't pay", 'rest'], unscored: ['–', 'Missing details', 'rest'] };
@@ -69,7 +71,7 @@
   // ---- Homes ----
   function scored() {
     const a = assumptions();
-    return homes().map(h => ({ h, ...M.score(h, a), v: S8.evaluate(h, a) }));
+    return homes().map(h => toLive(h) ? { h, result: 'live', off: null, r: null, v: { result: 'live', r: null } } : { h, ...M.score(h, a), v: S8.evaluate(h, a) });
   }
 
   function filtered(list) {
@@ -102,13 +104,13 @@
   }
 
   function card({ h, r, v }) {
-    const offer = M.num(h.offer, M.num(h.price)), o = M.canScore(h) ? M.analyze(h, assumptions(), offer) : null;
+    const offer = M.num(h.offer, M.num(h.price)), live = toLive(h), o = !live && M.canScore(h) ? M.analyze(h, assumptions(), offer) : null;
     const below = o && h.price > 0 ? 1 - offer / h.price : 0;
     return `<article class="card" data-id="${esc(h.id)}"><div><h3><button data-act="open">${esc(h.address)}</button></h3><small>${esc(where(h))} · ${esc(facts(h))}</small></div>
       ${o ? `<div><div class="big">${cash(o.cashFlow)}<span class="small"> /mo at your offer</span></div>
-        <span class="small">${o.cashFlow >= o.target ? 'Clears your target' : 'Under your target'}${o.badYear < 0 ? `, ${money(o.badYear)} in a bad year` : ''}</span></div>` : '<p>Add a price and rent to score this home.</p>'}
+        <span class="small">${o.cashFlow >= o.target ? 'Clears your target' : 'Under your target'}${o.badYear < 0 ? `, ${money(o.badYear)} in a bad year` : ''}</span></div>` : live ? '<div><span class="tag">Potential primary residence</span></div>' : '<p>Add a price and rent to score this home.</p>'}
       <label>Your offer<input class="fill" type="number" inputmode="numeric" min="0" step="500" data-act="offer" value="${esc(h.offer ?? h.price)}"></label>
-      <dl class="facts"><div><dt>Asking</dt><dd>${h.price ? money(h.price) : 'Not set'}${h.priceWas > h.price ? ` <small>was ${money(h.priceWas)}</small>` : ''}</dd></div>${o ? `<div><dt>${below < 0 ? 'Above' : 'Below'} asking</dt><dd>${pct(Math.abs(below), 0)}</dd></div><div><dt>At asking price</dt><dd>${cash(r.cashFlow)}</dd></div><div><dt>Most you can pay</dt><dd>${money(o.walkAway)}</dd></div><div><dt>Cash to close</dt><dd>${money(o.cashToClose)}</dd></div>` : ''}${h.zillow?.rent ? `<div><dt>Zillow rent estimate</dt><dd>${zillowRent(h)}</dd></div>` : ''}<div><dt>Section 8 at asking</dt><dd>${v.r ? s8cash(v) : S8_RESULTS[v.result][1]}</dd></div></dl>
+      <dl class="facts"><div><dt>Asking</dt><dd>${h.price ? money(h.price) : 'Not set'}${h.priceWas > h.price ? ` <small>was ${money(h.priceWas)}</small>` : ''}</dd></div>${o ? `<div><dt>${below < 0 ? 'Above' : 'Below'} asking</dt><dd>${pct(Math.abs(below), 0)}</dd></div><div><dt>At asking price</dt><dd>${cash(r.cashFlow)}</dd></div><div><dt>Most you can pay</dt><dd>${money(o.walkAway)}</dd></div><div><dt>Cash to close</dt><dd>${money(o.cashToClose)}</dd></div>` : ''}${h.zillow?.rent ? `<div><dt>Zillow rent estimate</dt><dd>${zillowRent(h)}</dd></div>` : ''}${live ? '' : `<div><dt>Section 8 at asking</dt><dd>${v.r ? s8cash(v) : S8_RESULTS[v.result][1]}</dd></div>`}</dl>
       ${h.status ? `<small>${esc(h.status)}</small>` : ''}<div class="row" style="margin-top:auto"><select aria-label="Stage for ${esc(h.address)}" data-act="stage" style="flex:1 1 130px;width:auto">${options(STAGES, stageOf(h))}</select>${listing(h)}</div></article>`;
   }
 
@@ -132,7 +134,7 @@
         <td class="n" data-l="Cash flow"><b>${r ? cash(r.cashFlow) : '–'}</b></td>
         <td class="n" data-l="Most to pay">${r ? `${money(r.walkAway)}<br><small>${off > 0 ? pct(off, 0) + ' off' : 'at or above asking'}</small>` : '–'}</td>
         <td data-l="Result">${chip(result)}</td>
-        <td data-l="Section 8">${s8chip(v.result)}${v.r ? `<br><small>${s8cash(v)} /mo</small>` : ''}</td>
+        <td data-l="Section 8">${toLive(h) ? '–' : s8chip(v.result)}${v.r ? `<br><small>${s8cash(v)} /mo</small>` : ''}</td>
         <td class="stage" data-l="Stage"><select aria-label="Stage for ${esc(h.address)}" data-act="stage">${options(STAGES, stageOf(h))}</select></td></tr>`).join('')}</tbody></table>
       <div class="row more"><span class="small">Showing ${Math.min(ui.shown, rows.length)} of ${rows.length}</span>${rows.length > ui.shown ? '<button data-act="more">Show 25 more</button>' : ''}</div>`;
   }
@@ -244,7 +246,7 @@
           ${F('vacancyPct', 'Vacancy (% of rent)', { def: a.vacancyPct })}${F('repairsPct', 'Repairs (% of rent)', { def: a.repairsPct, hint: 'Older homes: 8-10' })}${F('capexPct', 'Big-item reserve (% of rent)', { def: a.capexPct, hint: 'Roof, HVAC, water heater' })}${F('mgmtPct', 'Property manager (%)', { def: a.mgmtPct, hint: 'Try 10 to see if you could hire out' })}
           ${F('insurance', 'Insurance per year ($)', { def: 'Estimated' })}${F('utilities', 'Utilities you pay per month ($)', { def: 0 })}${F('otherIncome', 'Other income per month ($)', { def: 0 })}</div></details>
         <details${M.has(h.s8Rent) || M.has(h.s8Utilities) || h.upkeep ? ' open' : ''}><summary>Section 8 settings for this home</summary><div class="fields">${F('s8Rent', 'Section 8 rent, all units ($)', { def: 'Estimated', hint: 'Use the rent BVCOG approves, once you have it' })}${F('s8Utilities', 'Utilities the tenant pays, all units ($)', { def: 'From BVCOG', hint: 'If you pay some, lower this and add your cost under Utilities you pay' })}<label>Upkeep<select class="fill" id="d-upkeep" data-field="upkeep">${[['', 'Judge by age and notes'], ['low', 'Low, checked it myself'], ['medium', 'Medium'], ['high', 'High']].map(([k, t]) => `<option value="${k}"${(h.upkeep || '') === k ? ' selected' : ''}>${t}</option>`).join('')}</select></label></div></details>
-        <details${ui.draftId ? ' open' : ''}><summary>Tracking</summary><div class="fields"><label>Stage<select class="fill" id="d-stage" data-field="stage">${options(STAGES, stageOf(h))}</select></label>${F('type', 'Type', { text: 'text' })}${F('beds', 'Beds / baths', { text: 'text', hint: 'Several units: 2 x 3/2' })}${F('year', 'Year built')}${F('status', 'Listing status', { text: 'text' })}${F('rentBasis', 'Where the rent number came from', { text: 'text' })}
+        <details${ui.draftId ? ' open' : ''}><summary>Tracking</summary><div class="fields"><label>Stage<select class="fill" id="d-stage" data-field="stage">${options(STAGES, stageOf(h))}</select></label><label>Plan<select class="fill" id="d-use" data-field="use"><option value="rent">Rent it out</option><option value="live"${toLive(h) ? ' selected' : ''}>Maybe live in it</option></select></label>${F('type', 'Type', { text: 'text' })}${F('beds', 'Beds / baths', { text: 'text', hint: 'Several units: 2 x 3/2' })}${F('year', 'Year built')}${F('status', 'Listing status', { text: 'text' })}${F('rentBasis', 'Where the rent number came from', { text: 'text' })}
           <label class="wide">Notes<textarea class="fill" id="d-notes" data-field="notes">${esc(h.notes || '')}</textarea></label></div></details>
         <div class="row"><button class="primary" data-act="save">${ui.draftId ? 'Save changes' : 'Save home'}</button><button data-act="new">New calculation</button>${ui.draftId ? '<button data-act="delete">Delete home</button>' : ''}${ui.draftId ? listing(h) : ''}</div>${ui.draftId ? zillowPanel(S.homes[ui.draftId] || h) : ''}
       </div><section class="out" id="out" aria-label="Results" aria-live="polite"></section></div>
@@ -276,6 +278,7 @@
     peek.hidden = true;
     const h = ui.draft, a = assumptions();
     const price = M.num(h.offer) > 0 ? Number(h.offer) : M.num(h.price);
+    if (toLive(h)) { out.innerHTML = `<span class="tag">Potential primary residence</span><p style="margin:12px 0 0">This home isn't scored as a rental. The loan rates and taxes here are for investors, so ask a lender for owner-occupant numbers. To score it as a rental, change Plan under Tracking.</p>`; $('#below').innerHTML = ''; return; }
     if (!M.canScore(h)) { out.innerHTML = '<p style="margin:0">Enter an asking price and a rent to see the numbers.</p>'; $('#below').innerHTML = price > 0 ? section8Panel(S8.evaluate(h, a, price), h, price) : ''; return; }
     const r = M.analyze(h, a, price), ask = M.analyze(h, a, h.price);
     const [k, text] = M.verdict(r), line = (t, v, c = '') => `<dt class="${c}">${t}</dt><dd class="${c}">${v}</dd>`;
@@ -322,8 +325,20 @@
       ${s.areas.some(a => a.on) ? '' : '<p class="small"><b>No areas are turned on below.</b> The scan will use its six starting ZIPs in Bryan and College Station.</p>'}
       <details${link ? '' : ' open'}><summary>Your Claude project link</summary><label>Open your project in Claude and copy the page address<input class="fill" id="scan-link" type="url" data-act="scan-link" value="${esc(link)}" placeholder="https://claude.ai/code/project/..."></label></details></section>`;
   }
+  // Homes you asked Claude to save. Each request is applied once, so removing the home or its star later sticks.
+  const applied = new Set();
+  function addRequested() {
+    let asked; try { asked = JSON.parse(S.scans.latest?.requests || '[]'); } catch (e) { return; }
+    const done = S.meta.requests?.done || [], fresh = asked.filter(r => r?.id && !done.includes(r.id) && !applied.has(r.id));
+    if (!fresh.length) return;
+    fresh.forEach(r => applied.add(r.id));
+    const changes = ScanMerge.saveRequested(S.homes, fresh), names = Object.values(changes).map(h => h.address);
+    attempt(Promise.all(Object.entries(changes).map(([id, h]) => Store.saveHome(id, h)))
+      .then(() => Store.saveMeta('requests', { done: asked.map(r => r.id) })), names.length ? `Added to your shortlist: ${names.join('; ')}` : '');
+  }
   function mergeLatest() {
     const latest = S.scans.latest;
+    if (Store.ready() && S.mode !== 'local' && latest && (!latest.ranAt || latest.ranAt === S.meta.scanState?.ranAt)) return addRequested();
     if (!Store.ready() || S.mode === 'local' || !latest?.ranAt || latest.ranAt === S.meta.scanState?.ranAt || latest.ranAt === merging) return;
     merging = latest.ranAt;
     let data; try { data = JSON.parse(latest.json); } catch (e) { return; }
@@ -414,7 +429,7 @@
   function csv() {
     const cell = v => { let s = String(v ?? ''); if (/^[=+@\t\r]|^-(?![\d.]+$)/.test(s)) s = "'" + s; return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
     const head = ['Address', 'City', 'ZIP', 'Type', 'Beds/units', 'Sq ft', 'Year', 'Asking', 'Offer', 'Rent', 'HOA', 'Cash flow at asking', 'Most you can pay', 'Result', 'Section 8', 'Section 8 cash flow', 'Section 8 upkeep', 'Stage', 'Status', 'Notes', 'Link'];
-    return [head, ...filteredAll().map(({ h, r, result, v }) => [h.address, h.city, h.zip, h.type, h.beds, h.sqft, h.year, h.price, h.offer, h.rent, h.hoa, r && Math.round(r.cashFlow), r && Math.round(r.walkAway), RESULTS[result][1], S8_RESULTS[v.result][1], v.r && Math.round(v.r.cashFlow), UPKEEP[v.upkeep.level], stageOf(h), h.status, h.notes, h.link])].map(r => r.map(cell).join(',')).join('\r\n');
+    return [head, ...filteredAll().map(({ h, r, result, v }) => [h.address, h.city, h.zip, h.type, h.beds, h.sqft, h.year, h.price, h.offer, h.rent, h.hoa, r && Math.round(r.cashFlow), r && Math.round(r.walkAway), RESULTS[result][1], S8_RESULTS[v.result]?.[1], v.r && Math.round(v.r.cashFlow), UPKEEP[v.upkeep?.level], stageOf(h), h.status, h.notes, h.link])].map(r => r.map(cell).join(',')).join('\r\n');
   }
   const filteredAll = () => scored().sort((a, b) => (b.r?.cashFlow ?? -1e9) - (a.r?.cashFlow ?? -1e9));
 

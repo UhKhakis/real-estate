@@ -7,7 +7,7 @@
   const place = h => `${h.address || ''}`.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(' ').map(w => words[w] ?? w).filter(Boolean).join(' ') + '|' + (h.zip || '');
   const text = (v, n = 160) => (typeof v === 'string' || typeof v === 'number' ? String(v).trim().slice(0, n) : '');
   const amount = (v, max) => (Number.isFinite(Number(v)) && Number(v) > 0 && Number(v) <= max ? Number(v) : undefined);
-  const CITIES = ['Bryan', 'College Station'];
+  const CITIES = ['Bryan', 'College Station', 'Outside Brazos County'];
 
   // Listings come from web pages, so keep only known fields in known shapes.
   function tidy(l) {
@@ -79,6 +79,19 @@
     }
     return { changes, checked, added, cuts, missing, vouchers };
   }
-  root.ScanMerge = { mergeScan, tidy, place };
+  // Homes the person asked for by name. They're saved and starred whatever the model says. use: 'live' means they might live there.
+  function saveRequested(homes, requests) {
+    const changes = {};
+    for (const raw of requests) {
+      const l = tidy(raw || {}), date = text(raw?.date, 10); if (!l.address) continue;
+      const { state, updateOnly, zillowRent, zillowValue, ...facts } = l, all = { ...homes, ...changes };
+      const id = Object.keys(all).find(k => (zpid(l.link) && zpid(all[k].link) === zpid(l.link)) || place(all[k]) === place(l)) || 'z' + (zpid(l.link) || place(l).replace(/[^a-z0-9]+/g, '-'));
+      const old = all[id] || { added: date, isNew: true };
+      // What's already saved wins over the listing.
+      changes[id] = drop({ ...facts, status: `Active (Zillow, ${date})`, zillow: zillowFacts({}, l, date), ...drop(old), star: true, use: raw.use === 'live' ? 'live' : old.use, stage: !old.stage || old.stage === 'Scanned' ? 'Watching' : old.stage });
+    }
+    return changes;
+  }
+  root.ScanMerge = { mergeScan, saveRequested, tidy, place };
   if (typeof module !== 'undefined') module.exports = root.ScanMerge;
 })(typeof window !== 'undefined' ? window : globalThis);
