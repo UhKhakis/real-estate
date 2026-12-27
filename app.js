@@ -27,18 +27,18 @@
   function listing(h) {
     if (/^https:\/\//.test(h.link || '')) {
       const onZillow = /^https:\/\/(www\.)?zillow\.com\//.test(h.link);
-      return `<a href="${esc(h.link)}" target="_blank" rel="noopener noreferrer">${onZillow ? 'Zillow' : 'Listing'}</a>`;
+      return `<a class="ext" href="${esc(h.link)}" target="_blank" rel="noopener noreferrer">${onZillow ? 'Zillow' : 'Listing'}</a>`;
     }
-    return zillow(`${h.address || ''} ${h.city || ''} TX ${h.zip || ''}`, 'Search Zillow');
+    return zillow(`${h.address || ''} ${h.city || ''} TX ${h.zip || ''}`, 'Search Zillow', 'ext');
   }
   // Stays in the page while hidden, so it can appear as soon as a link is pasted.
   function openListing(link) {
     const url = (link || '').trim(), ok = /^https:\/\//.test(url);
     return `<a class="btn" id="open-listing" target="_blank" rel="noopener noreferrer"${ok ? ` href="${esc(url)}"` : ' hidden'}>${/^https:\/\/(www\.)?zillow\.com\//.test(url) ? 'Open on Zillow' : 'Open listing'}</a>`;
   }
-  function zillow(place, label) {
+  function zillow(place, label, cls = '') {
     const q = place.replace(/[#&/,]/g, ' ').trim().replace(/\s+/g, '-');
-    return `<a href="https://www.zillow.com/homes/${encodeURIComponent(q)}_rb/" target="_blank" rel="noopener noreferrer">${esc(label)}</a>`;
+    return `<a${cls && ` class="${cls}"`} href="https://www.zillow.com/homes/${encodeURIComponent(q)}_rb/" target="_blank" rel="noopener noreferrer">${esc(label)}</a>`;
   }
   const perUnit = h => /plex|multi/i.test(h.type || '') || /^\d+ x /.test(h.beds || '');
   const zillowRent = h => h.zillow?.rent ? `${money(h.zillow.rent)}${perUnit(h) ? ' per unit' : ''}` : '';
@@ -93,11 +93,11 @@
     const pass = can.filter(x => x.result === 'pass').length, s8 = k => can8.filter(x => x.v.result === k).length;
     const stars = list.filter(x => x.h.star).sort((a, b) => (a.h.rank ?? 99) - (b.h.rank ?? 99));
     return `<h1><mark>${pass} of ${can.length}</mark> homes clear${pass === 1 ? 's' : ''} ${money(target)} a month at asking</h1>
-      <p class="sub">For sale now as Section 8 rentals: ${s8('fit')} good ${s8('fit') === 1 ? 'fit' : 'fits'}, ${s8('check')} worth checking, ${s8('near')} within 20% off. <button class="link" data-act="show-s8">Show them</button></p>
+      <p class="sub lead">For sale now as Section 8 rentals: ${s8('fit')} good ${s8('fit') === 1 ? 'fit' : 'fits'}, ${s8('check')} worth checking, ${s8('near')} within 20% off. <button class="link" data-act="show-s8">Show them</button></p>
       <div class="row"><button class="primary" data-act="new">Add a home</button></div>
-      <div id="plot"></div>
-      <h2>Shortlist</h2><p class="sub">Offers are yours to change. Everything else recalculates.</p>
-      ${stars.length ? `<div class="cards">${stars.map(card).join('')}</div>` : '<p>Star a home below to keep it here with its offer price.</p>'}
+      <div id="plot"></div><div id="picked" aria-live="polite"></div>
+      <h2>Shortlist${stars.length ? ` <small>${stars.length} ${stars.length === 1 ? 'home' : 'homes'}</small>` : ''}</h2><p class="sub">Offers are yours to change. Everything else recalculates.</p>
+      ${stars.length ? `<div class="cards shortlist">${stars.map(card).join('')}</div>` : '<p>Star a home below to keep it here with its offer price.</p>'}
       <h2>All homes</h2><div id="list-tools"></div><div id="homes-list"></div>`;
   }
 
@@ -108,7 +108,7 @@
       ${o ? `<div><div class="big">${cash(o.cashFlow)}<span class="small"> /mo at your offer</span></div>
         <span class="small">${o.cashFlow >= o.target ? 'Clears your target' : 'Under your target'}${o.badYear < 0 ? `, ${money(o.badYear)} in a bad year` : ''}</span></div>` : '<p>Add a price and rent to score this home.</p>'}
       <label>Your offer<input class="fill" type="number" inputmode="numeric" min="0" step="500" data-act="offer" value="${esc(h.offer ?? h.price)}"></label>
-      <dl><dt>Asking</dt><dd>${h.price ? money(h.price) : 'Not set'}${h.priceWas > h.price ? ` <small>was ${money(h.priceWas)}</small>` : ''}</dd>${o ? `<dt>${below < 0 ? 'Above' : 'Below'} asking</dt><dd>${pct(Math.abs(below), 0)}</dd><dt>At asking price</dt><dd>${cash(r.cashFlow)}</dd><dt>Most you can pay</dt><dd>${money(o.walkAway)}</dd><dt>Cash to close</dt><dd>${money(o.cashToClose)}</dd>` : ''}${h.zillow?.rent ? `<dt>Zillow rent estimate</dt><dd>${zillowRent(h)}</dd>` : ''}<dt>Section 8 at asking</dt><dd>${v.r ? s8cash(v) : S8_RESULTS[v.result][1]}</dd></dl>
+      <dl class="facts"><div><dt>Asking</dt><dd>${h.price ? money(h.price) : 'Not set'}${h.priceWas > h.price ? ` <small>was ${money(h.priceWas)}</small>` : ''}</dd></div>${o ? `<div><dt>${below < 0 ? 'Above' : 'Below'} asking</dt><dd>${pct(Math.abs(below), 0)}</dd></div><div><dt>At asking price</dt><dd>${cash(r.cashFlow)}</dd></div><div><dt>Most you can pay</dt><dd>${money(o.walkAway)}</dd></div><div><dt>Cash to close</dt><dd>${money(o.cashToClose)}</dd></div>` : ''}${h.zillow?.rent ? `<div><dt>Zillow rent estimate</dt><dd>${zillowRent(h)}</dd></div>` : ''}<div><dt>Section 8 at asking</dt><dd>${v.r ? s8cash(v) : S8_RESULTS[v.result][1]}</dd></div></dl>
       ${h.status ? `<small>${esc(h.status)}</small>` : ''}<div class="row" style="margin-top:auto"><select aria-label="Stage for ${esc(h.address)}" data-act="stage" style="flex:1 1 130px;width:auto">${options(STAGES, stageOf(h))}</select>${listing(h)}</div></article>`;
   }
 
@@ -116,7 +116,7 @@
     const all = homes(), count = s => all.filter(h => stageOf(h) === s).length, fresh = all.filter(h => h.isNew).length;
     const b = (key, label, n) => `<button data-act="filter-stage" data-key="${key}" aria-pressed="${ui.stage === key}">${label} ${n}</button>`;
     return `<div class="stages">${b('', 'All active', all.length - count('Passed'))}${fresh ? b('new', 'New and price cuts', fresh) : ''}${STAGES.map(s => b(s, s, count(s))).join('')}</div>
-      <div class="row"><label>Search<input id="q" type="search" placeholder="Address, ZIP, type or note" value="${esc(ui.q)}"></label>
+      <div class="row filters"><label class="search">Search<input id="q" type="search" placeholder="Address, ZIP, type or note" value="${esc(ui.q)}"></label>
       <label>Result<select id="f-result"><option value="">Any result</option>${Object.entries(RESULTS).map(([k, v]) => `<option value="${k}"${ui.result === k ? ' selected' : ''}>${v[1]}</option>`).join('')}</select></label>
       <label>Section 8<select id="f-s8"><option value="">Any</option><option value="works"${ui.s8 === 'works' ? ' selected' : ''}>For sale and could work</option>${Object.entries(S8_RESULTS).map(([k, v]) => `<option value="${k}"${ui.s8 === k ? ' selected' : ''}>${v[1]}</option>`).join('')}</select></label>
       <label>Sort by<select id="f-sort">${[['cash', 'Best cash flow'], ['s8', 'Best Section 8 cash flow'], ['off', 'Smallest discount needed'], ['price', 'Lowest price'], ['rent', 'Highest rent'], ['recent', 'Newest added']].map(([k, t]) => `<option value="${k}"${ui.sort === k ? ' selected' : ''}>${t}</option>`).join('')}</select></label></div>`;
@@ -125,16 +125,16 @@
   function listRows() {
     const rows = filtered(scored()), a = assumptions();
     if (!rows.length) return '<p style="margin-top:20px">No homes match. Clear the search or pick another stage.</p>';
-    return `<table id="homes-table" style="margin-top:14px"><thead><tr><th>Home</th><th class="n">Asking</th><th class="n">Rent</th><th class="n">Cash flow</th><th class="n">Most you can pay for ${signed(a.target)}</th><th>Result at asking</th><th>Section 8 at asking</th><th>Stage</th></tr></thead><tbody>
+    return `<table id="homes-table"><thead><tr><th>Home</th><th class="n">Asking</th><th class="n">Rent</th><th class="n">Cash flow</th><th class="n">Most you can pay for ${signed(a.target)}</th><th>Result at asking</th><th>Section 8 at asking</th><th>Stage</th></tr></thead><tbody>
       ${rows.slice(0, ui.shown).map(({ h, r, result, off, v }) => `<tr data-id="${esc(h.id)}">
         <td class="full"><div style="display:flex;gap:4px"><button class="star" data-act="star" aria-pressed="${!!h.star}" aria-label="Shortlist ${esc(h.address)}">${h.star ? '★' : '☆'}</button><div style="padding-top:8px"><button class="name" data-act="open">${esc(h.address)}</button> ${h.isNew ? `<span class="tag">${h.priceWas > h.price ? 'Price cut' : 'New'}</span>` : ''}<br><small>${esc(where(h))} · ${esc(facts(h))}<br>${esc(h.status || '')}</small> ${listing(h)}</div></div></td>
         <td class="n" data-l="Asking">${h.price ? money(h.price) : '–'}${h.priceWas > h.price ? `<br><small>was ${money(h.priceWas)}</small>` : ''}</td><td class="n" data-l="Rent">${h.rent ? money(h.rent) : '–'}${h.zillow?.rent ? `<br><small>Zillow ${zillowRent(h)}</small>` : ''}</td>
         <td class="n" data-l="Cash flow"><b>${r ? cash(r.cashFlow) : '–'}</b></td>
-        <td class="n" data-l="Most you can pay">${r ? `${money(r.walkAway)}<br><small>${off > 0 ? pct(off, 0) + ' off' : 'at or above asking'}</small>` : '–'}</td>
+        <td class="n" data-l="Most to pay">${r ? `${money(r.walkAway)}<br><small>${off > 0 ? pct(off, 0) + ' off' : 'at or above asking'}</small>` : '–'}</td>
         <td data-l="Result">${chip(result)}</td>
         <td data-l="Section 8">${s8chip(v.result)}${v.r ? `<br><small>${s8cash(v)} /mo</small>` : ''}</td>
-        <td data-l="Stage"><select aria-label="Stage for ${esc(h.address)}" data-act="stage">${options(STAGES, stageOf(h))}</select></td></tr>`).join('')}</tbody></table>
-      <div class="row" style="margin-top:14px"><span class="small">Showing ${Math.min(ui.shown, rows.length)} of ${rows.length}</span>${rows.length > ui.shown ? '<button data-act="more">Show 25 more</button>' : ''}</div>`;
+        <td class="stage" data-l="Stage"><select aria-label="Stage for ${esc(h.address)}" data-act="stage">${options(STAGES, stageOf(h))}</select></td></tr>`).join('')}</tbody></table>
+      <div class="row more"><span class="small">Showing ${Math.min(ui.shown, rows.length)} of ${rows.length}</span>${rows.length > ui.shown ? '<button data-act="more">Show 25 more</button>' : ''}</div>`;
   }
 
   // Each dot is a home: cash flow at asking across, asking price up.
@@ -248,6 +248,7 @@
           <label class="wide">Notes<textarea class="fill" id="d-notes" data-field="notes">${esc(h.notes || '')}</textarea></label></div></details>
         <div class="row"><button class="primary" data-act="save">${ui.draftId ? 'Save changes' : 'Save home'}</button><button data-act="new">New calculation</button>${ui.draftId ? '<button data-act="delete">Delete home</button>' : ''}${ui.draftId ? listing(h) : ''}</div>${ui.draftId ? zillowPanel(S.homes[ui.draftId] || h) : ''}
       </div><section class="out" id="out" aria-label="Results" aria-live="polite"></section></div>
+      <button id="peek" data-act="results" hidden></button>
       <div id="below"></div>`;
   }
 
@@ -261,8 +262,18 @@
       ${list.length ? `<ul class="checks">${list.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}`;
   }
 
+  // On a phone the results sit below the form, so the key number stays in view until you reach them.
+  let peekWatch;
+  function watchResults() {
+    peekWatch?.disconnect();
+    const out = $('#out'), peek = $('#peek');
+    peekWatch = new IntersectionObserver(([e]) => peek.classList.toggle('away', e.isIntersecting || e.boundingClientRect.top < 0), { rootMargin: '0px 0px -120px' });
+    peekWatch.observe(out);
+  }
+
   function results() {
-    const out = $('#out'); if (!out) return;
+    const out = $('#out'), peek = $('#peek'); if (!out) return;
+    peek.hidden = true;
     const h = ui.draft, a = assumptions();
     const price = M.num(h.offer) > 0 ? Number(h.offer) : M.num(h.price);
     if (!M.canScore(h)) { out.innerHTML = '<p style="margin:0">Enter an asking price and a rent to see the numbers.</p>'; $('#below').innerHTML = price > 0 ? section8Panel(S8.evaluate(h, a, price), h, price) : ''; return; }
@@ -273,6 +284,8 @@
       <dl>${line('Most you can pay for ' + signed(r.target), money(r.walkAway), 'total')}${line('Rent needed for ' + signed(r.target), money(r.targetRent))}${price !== Number(h.price) ? line('Cash flow at full asking', cash(ask.cashFlow)) : ''}${line('Bad year: rent -10%, double vacancy', cash(r.badYear))}${line('Cash to close', money(r.cashToClose))}
       ${line('Rent and other income', money(r.rent + r.other), 'total')}${line('Mortgage', money(-r.mortgage))}${line('Property tax', money(-r.tax))}${line('Insurance', money(-r.insurance))}${line('Vacancy', money(-r.vacancy))}${line('Repairs and reserve', money(-r.repairs - r.capex))}${r.mgmt ? line('Property manager', money(-r.mgmt)) : ''}${r.fixed ? line('HOA and utilities', money(-r.fixed)) : ''}
       ${line('Cash-on-cash return', pct(r.cashOnCash), 'total')}${line('Cap rate', pct(r.capRate))}${line('Debt coverage (DSCR)', r.dscr.toFixed(2))}${line('Rent-to-price (1% rule)', pct(r.rentToPrice, 2))}${line('Break-even rent', money(r.breakEvenRent))}</dl>`;
+
+    peek.hidden = false; peek.innerHTML = `<b>${cash(r.cashFlow)} /mo</b><span>at ${money(price)}</span><span class="go">See results</span>`;
 
     const v = S8.evaluate(h, a, price), loans = M.LOANS.map(l => ({ l, r: M.analyze({ ...h, downPct: l.downPct, rate: l.rate, pointsPct: l.pointsPct }, a, price) }));
     const near = (v, s) => Math.max(s, Math.round(v / s) * s);
@@ -332,7 +345,7 @@
       <p class="small">${last ? `Last scan ${esc(when)}: ${last.checked} listings checked, ${last.added} added${last.vouchers ? ` (${last.vouchers} could rent through Section 8)` : ''}, ${last.cuts} price ${last.cuts === 1 ? 'cut' : 'cuts'}${last.missing ? `, ${last.missing} no longer active` : ''}.` : 'No scan has run yet.'}${fresh ? ` <a href="#homes">${fresh} new to review</a>` : ''}</p>
       ${scanNowPanel(s)}
       <h2>Weekly scan</h2><p>Runs by itself every Monday morning with these same settings.</p>
-      <h2>Areas to scan</h2><div class="areas">${s.areas.map(a => `<div class="area" data-area="${esc(a.id)}"><input type="checkbox" data-act="area-on"${a.on ? ' checked' : ''} aria-label="Scan ${esc(a.name)}"><input class="fill" data-act="area-name" value="${esc(a.name)}" aria-label="City or neighborhood"><input class="fill z" data-act="area-zip" value="${esc(a.zip || '')}" placeholder="ZIP (optional)" aria-label="ZIP for ${esc(a.name)}"><button data-act="area-del" aria-label="Remove ${esc(a.name)}">Remove</button></div>`).join('') || '<p>No areas yet. Add a city, ZIP or neighborhood.</p>'}</div>
+      <h2>Areas to scan</h2><div class="areas">${s.areas.map(a => `<div class="area" data-area="${esc(a.id)}"><input type="checkbox" data-act="area-on"${a.on ? ' checked' : ''} aria-label="Scan ${esc(a.name)}"><input class="fill" data-act="area-name" value="${esc(a.name)}" aria-label="City or neighborhood"><input class="fill z" data-act="area-zip" value="${esc(a.zip || '')}" placeholder="ZIP" inputmode="numeric" aria-label="ZIP for ${esc(a.name)}"><button data-act="area-del" aria-label="Remove ${esc(a.name)}"><span class="long">Remove</span><span class="short" aria-hidden="true">✕</span></button></div>`).join('') || '<p>No areas yet. Add a city, ZIP or neighborhood.</p>'}</div>
       <form id="area-form" class="row"><label>City or neighborhood<input class="fill" id="area-name" required placeholder="Navasota"></label><label>ZIP (optional)<input class="fill" id="area-zip" inputmode="numeric" placeholder="77868"></label><button class="primary" style="align-self:flex-end">Add area</button></form>
       <h2>What to look for</h2><div class="fields"><label>Highest asking price ($)<input class="fill" id="scan-max" type="number" min="0" step="5000" data-act="scan-set" data-key="maxPrice" value="${esc(s.maxPrice)}" placeholder="No limit"></label><label>Fewest bedrooms<input class="fill" id="scan-beds" type="number" min="0" data-act="scan-set" data-key="minBeds" value="${esc(s.minBeds)}" placeholder="Any"></label></div>
       <div class="row">${SCAN_TYPES.map(t => `<label class="row" style="flex:none;min-height:44px;gap:8px"><input type="checkbox" style="margin:0" data-act="scan-type" value="${t}"${s.types.includes(t) ? ' checked' : ''}>${t}</label>`).join('')}</div>
@@ -358,11 +371,11 @@
     const sum = k => rows.reduce((t, r) => t + r[k], 0), cf = sum('cf'), g = M.num(goal.monthly), part = g > 0 ? Math.max(0, Math.min(1, cf / g)) : 0;
     const f = (h, k, t, v, type = 'number') => `<label>${t}<input class="fill" type="${type}" data-act="own" data-key="${k}" value="${esc(h[k] ?? '')}" placeholder="${esc(v)}"></label>`;
     return `<h1>${own.length ? `<mark>${signed(cf)}</mark> a month from ${own.length} ${own.length === 1 ? 'home' : 'homes'}` : 'Your portfolio starts with one home'}</h1>
-      <label style="max-width:320px;margin-top:18px">Monthly rental income you want in retirement ($)<input class="fill" id="goal" type="number" min="0" step="100" data-act="goal" value="${esc(goal.monthly ?? '')}" placeholder="Set your goal"></label>
+      <label style="max-width:420px;margin-top:18px">Monthly rental income you want in retirement ($)<input class="fill" id="goal" type="number" min="0" step="100" data-act="goal" value="${esc(goal.monthly ?? '')}" placeholder="Set your goal"></label>
       ${g > 0 ? `<div class="meter" role="img" aria-label="${pct(part, 0)} of goal"><div style="width:${part * 100}%"></div></div><p>${pct(part, 0)} of ${money(g)} a month. ${cf < g ? `At your ${money(assumptions().target)} minimum per home, that's ${Math.ceil((g - cf) / Math.max(1, assumptions().target))} more homes while loans are being paid. Paid-off homes earn far more each.` : 'Goal reached.'}</p>` : ''}
-      ${own.length ? `<div class="row" style="gap:36px;margin:20px 0"><div><div class="big">${money(sum('value') - sum('debt'))}</div><span class="small">Equity</span></div><div><div class="big">${money(sum('value'))}</div><span class="small">Total value</span></div><div><div class="big">${money(sum('debt'))}</div><span class="small">Left on loans</span></div></div>
-      <div class="cards">${rows.map(({ h, paid, real, cf: c, value, debt }) => `<article class="card" data-id="${esc(h.id)}"><h3><button data-act="open">${esc(h.address)}</button></h3><div class="big">${cash(c)}<span class="small"> /mo ${real ? 'actual' : 'from the model'}</span></div><span class="small">${money(value - debt)} equity</span>
-        ${f(h, 'boughtOn', 'Bought on', '', 'date')}${f(h, 'boughtPrice', 'Paid ($)', paid)}${f(h, 'value', 'Worth today ($)', paid)}${f(h, 'loanBalance', 'Loan balance ($)', 'About ' + Math.round(debt))}${f(h, 'actualRent', 'Rent collected per month ($)', 'Fill in both')}${f(h, 'actualCosts', 'All costs per month, with mortgage ($)', 'to use actuals')}</article>`).join('')}</div>`
+      ${own.length ? `<div class="totals"><div><div class="big">${money(sum('value') - sum('debt'))}</div><span class="small">Equity</span></div><div><div class="big">${money(sum('value'))}</div><span class="small">Total value</span></div><div><div class="big">${money(sum('debt'))}</div><span class="small">Left on loans</span></div></div>
+      <div class="cards own">${rows.map(({ h, paid, real, cf: c, value, debt }) => `<article class="card" data-id="${esc(h.id)}"><h3><button data-act="open">${esc(h.address)}</button></h3><div class="big">${cash(c)}<span class="small"> /mo ${real ? 'actual' : 'from the model'}</span></div><span class="small">${money(value - debt)} equity</span>
+        <div class="fields">${f(h, 'boughtOn', 'Bought on', '', 'date')}${f(h, 'boughtPrice', 'Paid ($)', paid)}${f(h, 'value', 'Worth today ($)', paid)}${f(h, 'loanBalance', 'Loan balance ($)', 'About ' + Math.round(debt))}${f(h, 'actualRent', 'Rent collected per month ($)', 'Fill in both')}${f(h, 'actualCosts', 'All costs per month, with mortgage ($)', 'to use actuals')}</div></article>`).join('')}</div>`
       : '<div class="empty" style="margin-top:28px"><p style="margin:0">Move a home to the Owned stage and it shows up here with its rent, costs, loan balance and equity.</p></div>'}`;
   }
 
@@ -423,11 +436,19 @@
   // ---- drawing ----
   const VIEWS = { homes: homesView, calculator: calculatorView, steps: stepsView, scan: scanView, portfolio: portfolioView, assumptions: assumptionsView };
 
-  function draw() {
+  // Rows that scroll sideways keep their place when they're rebuilt.
+  function keepSideways(redraw) {
+    const rows = ['.shortlist', '.stages'], was = rows.map(q => $(q)?.scrollLeft || 0);
+    redraw();
+    rows.forEach((q, i) => { const el = $(q); if (el && was[i]) el.scrollLeft = was[i]; });
+  }
+  const drawTools = () => keepSideways(() => { $('#list-tools').innerHTML = listTools(); });
+  function draw() { keepSideways(build); }
+  function build() {
     const v = $('#view');
     v.innerHTML = VIEWS[ui.view]();
     if (ui.view === 'homes' && $('#homes-list')) { $('#list-tools').innerHTML = listTools(); $('#homes-list').innerHTML = listRows(); plot(); }
-    if (ui.view === 'calculator') results();
+    if (ui.view === 'calculator') { results(); watchResults(); }
   }
   function notice() {
     const n = $('#notice');
@@ -458,10 +479,9 @@
   function route() {
     const name = location.hash.slice(1), next = VIEWS[name] ? name : 'homes', moved = next !== ui.view;
     ui.view = next;
-    document.querySelectorAll('nav a').forEach(a => a.hash === '#' + next ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
+    document.querySelectorAll('nav a, .settings').forEach(a => a.hash === '#' + next ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
     if (!Store.ready() && !Object.keys(S.homes).length && !(S.mode === 'error' && next === 'assumptions')) { onData(); return; }
     draw(); if (moved) scrollTo(0, 0);
-    const tab = $('nav a[aria-current]'), bar = $('nav'); bar.scrollLeft = tab.offsetLeft - bar.offsetLeft - 40;
   }
   const go = v => { if (location.hash === '#' + v) route(); else location.hash = v; };
 
@@ -485,6 +505,25 @@
     attempt(Store.saveHome(id, body).then(() => { ui.draftId = id; ui.draft = { ...S.homes[id], ...body }; ui.dirty = false; ui.touched = {}; if (ui.view === 'calculator') draw(); }), 'Home saved.');
   }
 
+  // Dots are too small for a finger: a tap picks the closest one and shows it below the chart.
+  const noHover = matchMedia('(hover: none)');
+  function pick(e) {
+    const near = [...document.querySelectorAll('#plot circle')].map(c => {
+      const b = c.getBoundingClientRect();
+      return { c, d: Math.hypot(b.x + b.width / 2 - e.clientX, b.y + b.height / 2 - e.clientY) };
+    }).sort((a, b) => a.d - b.d)[0];
+    document.querySelectorAll('#plot circle.on').forEach(c => c.classList.remove('on'));
+    const h = near && near.d < 32 && S.homes[near.c.dataset.id];
+    if (!h) { $('#picked').innerHTML = ''; return; }
+    near.c.classList.add('on');
+    $('#picked').innerHTML = `<div class="picked" data-id="${esc(near.c.dataset.id)}"><div>${dotText(h)}</div><button data-act="open">Open</button></div>`;
+    $('#picked').scrollIntoView({ block: 'nearest' });
+  }
+  function dotText(h) {
+    const { r, off } = M.score(h, assumptions());
+    return `<b>${esc(h.address)}</b><br>${money(h.price)} asking, ${money(h.rent)} rent<br>${signed(r.cashFlow)} a month${off > 0 ? `<br>Works at ${money(r.walkAway)}, ${pct(off, 0)} off` : ''}`;
+  }
+
   // ---- events ----
   document.addEventListener('click', e => {
     if (e.target.closest('#scan-now')) {
@@ -492,7 +531,8 @@
       attempt(Store.saveMeta('scanNow', { ...S.meta.scanNow, askedAt: Date.now() }));
     }
     const dot = e.target.closest('circle[data-id]');
-    if (dot) return open(dot.dataset.id);
+    if (dot && !noHover.matches) return open(dot.dataset.id);
+    if (noHover.matches && e.target.closest('#plot svg')) return pick(e);
     const b = e.target.closest('button[data-act]'); if (!b) return;
     const id = b.closest('[data-id]')?.dataset.id, act = b.dataset.act;
     if (act === 'open') open(id);
@@ -502,6 +542,7 @@
       if (keep.dirty) toast('Unsaved changes cleared.', () => { Object.assign(ui, { draft: keep.draft, draftId: keep.draftId, touched: keep.touched, dirty: true }); go('calculator'); });
     }
     if (act === 'save') saveDraft();
+    if (act === 'results') $('#out').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
     if (act === 'use-value') { setFields({ price: ui.draft.lookup.value.amount }); draw(); }
     if (act === 'use-rent') { const f = Lookup.fields(ui.draft.lookup); setFields({ rent: f.rent, rentBasis: f.rentBasis }); draw(); }
     if (act === 'delete') {
@@ -509,7 +550,7 @@
       attempt(Store.deleteHome(gid).then(() => { ui.draft = blank(); ui.draftId = null; ui.dirty = false; ui.touched = {}; go('homes'); }), 'Home deleted.', () => attempt(Store.saveHome(gid, gone), 'Home restored.'));
     }
     if (act === 'star') { const h = S.homes[id]; patchHome(id, { star: !h.star, ...(!h.star && stageOf(h) === 'Scanned' ? { stage: 'Watching' } : {}) }); }
-    if (act === 'filter-stage') { ui.stage = b.dataset.key; ui.shown = 25; $('#list-tools').innerHTML = listTools(); $('#homes-list').innerHTML = listRows(); $(`[data-act=filter-stage][data-key="${ui.stage}"]`)?.focus(); }
+    if (act === 'filter-stage') { ui.stage = b.dataset.key; ui.shown = 25; drawTools(); $('#homes-list').innerHTML = listRows(); $(`[data-act=filter-stage][data-key="${ui.stage}"]`)?.focus(); }
     if (act === 'show-s8') { ui.s8 = 'works'; ui.stage = ''; ui.result = ''; ui.q = ''; ui.sort = 's8'; ui.shown = 25; $('#list-tools').innerHTML = listTools(); $('#homes-list').innerHTML = listRows(); $('#f-s8').focus(); }
     if (act === 'more') { ui.shown += 25; $('#homes-list').innerHTML = listRows(); }
     if (act === 'area-del') { const s = scan(), a = b.closest('[data-area]').dataset.area; const before = S.meta.scan; attempt(Store.saveMeta('scan', { ...s, areas: s.areas.filter(x => x.id !== a) }), 'Area removed.', () => attempt(Store.saveMeta('scan', before))); }
@@ -599,10 +640,9 @@
 
   document.addEventListener('pointermove', e => {
     const c = e.target.closest?.('circle[data-id]'), tip = $('#tip');
-    if (!c) { tip.hidden = true; return; }
+    if (!c || noHover.matches) { tip.hidden = true; return; }
     const h = S.homes[c.dataset.id]; if (!h) return;
-    const { r, off } = M.score(h, assumptions());
-    tip.innerHTML = `<b>${esc(h.address)}</b><br>${money(h.price)} asking, ${money(h.rent)} rent<br>${signed(r.cashFlow)} a month${off > 0 ? `<br>Works at ${money(r.walkAway)}, ${pct(off, 0)} off` : ''}`;
+    tip.innerHTML = dotText(h);
     tip.hidden = false;
     tip.style.left = Math.min(innerWidth - tip.offsetWidth - 8, e.clientX + 14) + 'px'; tip.style.top = Math.max(8, e.clientY - tip.offsetHeight - 12) + 'px';
   });
