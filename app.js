@@ -288,9 +288,22 @@
       ${group(STEPS[0])}<h2>For one home</h2>${active.length ? `<label style="max-width:420px">Home<select id="step-home">${active.map(h => `<option value="${esc(h.id)}"${h.id === ui.stepHome ? ' selected' : ''}>${esc(h.address)} (${stageOf(h)})</option>`).join('')}</select></label>${STEPS.slice(1).map(group).join('')}` : '<p>Star a home or move it to Watching to track its steps here.</p>'}`;
   }
 
-  // ---- Weekly scan ----
+  // ---- Scan ----
   const scan = () => ({ areas: [], maxPrice: '', minBeds: '', types: [], section8: true, ...S.meta.scan });
   let shownKey = '';
+  // The scan runs in Claude, which a web page can't start on its own. The button opens Claude with the request copied.
+  const SCAN_REQUEST = 'Run the "Weekly rental deal scan" scheduled task now.';
+  const scanLink = text => { let u; try { u = new URL(String(text || '').trim()); } catch (e) { return ''; } return u.protocol === 'https:' && u.hostname === 'claude.ai' && !u.username && !u.port ? u.href : ''; };
+  const clock = at => new Date(at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  function scanNowPanel(s) {
+    if (S.mode === 'local') return '';
+    const link = scanLink(S.meta.scanNow?.link), asked = S.meta.scanNow?.askedAt, waiting = asked && !(Date.parse(S.scans.latest?.ranAt) > asked) && Date.now() - asked < 864e5;
+    return `<section class="found" style="margin-top:20px"><h2 style="margin-top:0">Scan now</h2><p>Uses the settings below. This opens Claude with the request already copied. Paste it, send it, and the results show up here when the scan finishes.</p>
+      <div class="row"><a class="btn primary" id="scan-now" href="${esc(link || 'https://claude.ai/code')}" target="_blank" rel="noopener noreferrer">Open Claude to scan</a></div>
+      <p class="small" style="margin-top:10px">${waiting ? `You opened a scan request ${esc(clock(asked))}. No results have come back since. ` : ''}Request that gets copied: ${esc(SCAN_REQUEST)}</p>
+      ${s.areas.some(a => a.on) ? '' : '<p class="small"><b>No areas are turned on below.</b> The scan will use its six starting ZIPs in Bryan and College Station.</p>'}
+      <details${link ? '' : ' open'}><summary>Your Claude project link</summary><label>Open your project in Claude and copy the page address<input class="fill" id="scan-link" type="url" data-act="scan-link" value="${esc(link)}" placeholder="https://claude.ai/code/project/..."></label></details></section>`;
+  }
   function mergeLatest() {
     const latest = S.scans.latest;
     if (!Store.ready() || S.mode === 'local' || !latest?.ranAt || latest.ranAt === S.meta.scanState?.ranAt || latest.ranAt === merging) return;
@@ -299,7 +312,7 @@
     const m = ScanMerge.mergeScan(S.homes, data, assumptions(), { section8: scan().section8 });
     attempt(Promise.all(Object.entries(m.changes).map(([id, h]) => Store.saveHome(id, h)))
       .then(() => Store.saveMeta('scanState', { ranAt: latest.ranAt, date: data.date, checked: m.checked, added: m.added, cuts: m.cuts, missing: m.missing, vouchers: m.vouchers })),
-    m.added || m.cuts || m.missing ? `Weekly scan: ${m.added} new, ${m.cuts} price ${m.cuts === 1 ? 'cut' : 'cuts'}, ${m.missing} no longer active.${m.vouchers ? ` ${m.vouchers} of the new ones could rent through Section 8.` : ''}` : '');
+    m.added || m.cuts || m.missing ? `Scan: ${m.added} new, ${m.cuts} price ${m.cuts === 1 ? 'cut' : 'cuts'}, ${m.missing} no longer active.${m.vouchers ? ` ${m.vouchers} of the new ones could rent through Section 8.` : ''}` : '');
   }
   function scanKeyPanel() {
     if (S.mode !== 'account') return '';
@@ -308,10 +321,12 @@
     return `<h2>Scan key</h2><p>${k ? `Created ${esc(k.created)}. A new key replaces it.` : 'The scan needs a key to read these areas and send back listings. The key can\'t open your homes or offers.'}</p><button data-act="make-key"${k ? '' : ' class="primary"'}>${k ? 'Replace key' : 'Create scan key'}</button>`;
   }
   function scanView() {
-    const s = scan(), fresh = homes().filter(h => h.isNew).length, last = S.meta.scanState;
-    return `<h1>Weekly scan</h1><p>Claude checks new listings in these areas, runs each one through your model, and adds the ones that clear your target or would with 20% or less off. It also checks the homes you've saved against Zillow: price, whether they're still for sale, and rent and value estimates for the ones close to your target.</p>
+    const s = scan(), fresh = homes().filter(h => h.isNew).length, last = S.meta.scanState, when = last?.ranAt ? clock(last.ranAt) : last?.date;
+    return `<h1>Scan</h1><p>Claude checks new listings in these areas, runs each one through your model, and adds the ones that clear your target or would with 20% or less off. It also checks the homes you've saved against Zillow: price, whether they're still for sale, and rent and value estimates for the ones close to your target.</p>
       ${S.mode === 'local' ? '<p class="empty">These areas are saved only in this browser, so the scan can\'t read them.</p>' : ''}
-      <p class="small">${last ? `Last scan ${esc(last.date)}: ${last.checked} listings checked, ${last.added} added${last.vouchers ? ` (${last.vouchers} could rent through Section 8)` : ''}, ${last.cuts} price ${last.cuts === 1 ? 'cut' : 'cuts'}${last.missing ? `, ${last.missing} no longer active` : ''}.` : 'No scan has run yet.'}${fresh ? ` <a href="#homes">${fresh} new to review</a>` : ''}</p>
+      <p class="small">${last ? `Last scan ${esc(when)}: ${last.checked} listings checked, ${last.added} added${last.vouchers ? ` (${last.vouchers} could rent through Section 8)` : ''}, ${last.cuts} price ${last.cuts === 1 ? 'cut' : 'cuts'}${last.missing ? `, ${last.missing} no longer active` : ''}.` : 'No scan has run yet.'}${fresh ? ` <a href="#homes">${fresh} new to review</a>` : ''}</p>
+      ${scanNowPanel(s)}
+      <h2>Weekly scan</h2><p>Runs by itself every Monday morning with these same settings.</p>
       <h2>Areas to scan</h2><div class="areas">${s.areas.map(a => `<div class="area" data-area="${esc(a.id)}"><input type="checkbox" data-act="area-on"${a.on ? ' checked' : ''} aria-label="Scan ${esc(a.name)}"><input class="fill" data-act="area-name" value="${esc(a.name)}" aria-label="City or neighborhood"><input class="fill z" data-act="area-zip" value="${esc(a.zip || '')}" placeholder="ZIP (optional)" aria-label="ZIP for ${esc(a.name)}"><button data-act="area-del" aria-label="Remove ${esc(a.name)}">Remove</button></div>`).join('') || '<p>No areas yet. Add a city, ZIP or neighborhood.</p>'}</div>
       <form id="area-form" class="row"><label>City or neighborhood<input class="fill" id="area-name" required placeholder="Navasota"></label><label>ZIP (optional)<input class="fill" id="area-zip" inputmode="numeric" placeholder="77868"></label><button class="primary" style="align-self:flex-end">Add area</button></form>
       <h2>What to look for</h2><div class="fields"><label>Highest asking price ($)<input class="fill" id="scan-max" type="number" min="0" step="5000" data-act="scan-set" data-key="maxPrice" value="${esc(s.maxPrice)}" placeholder="No limit"></label><label>Fewest bedrooms<input class="fill" id="scan-beds" type="number" min="0" data-act="scan-set" data-key="minBeds" value="${esc(s.minBeds)}" placeholder="Any"></label></div>
@@ -466,6 +481,10 @@
 
   // ---- events ----
   document.addEventListener('click', e => {
+    if (e.target.closest('#scan-now')) {
+      navigator.clipboard.writeText(SCAN_REQUEST).then(() => toast('Request copied. Paste it in Claude and send.', null, 9000), () => toast('Copy the request text under the button, then paste it in Claude.', null, 9000));
+      attempt(Store.saveMeta('scanNow', { ...S.meta.scanNow, askedAt: Date.now() }));
+    }
     const dot = e.target.closest('circle[data-id]');
     if (dot) return open(dot.dataset.id);
     const b = e.target.closest('button[data-act]'); if (!b) return;
@@ -531,6 +550,11 @@
       const zip = t.dataset.zip, all = S.meta.assumptions?.s8Rents || {};
       if (!(n > 0)) { t.value = S8.standard(zip, key, assumptions()) ?? ''; return; }
       attempt(Store.saveMeta('assumptions', { ...S.meta.assumptions, s8Rents: { ...all, [zip]: { ...all[zip], [key]: n } } }), 'Saved.');
+    }
+    if (act === 'scan-link') {
+      const link = scanLink(t.value);
+      if (t.value.trim() && !link) { toast('Paste a link that starts with https://claude.ai/'); return; }
+      attempt(Store.saveMeta('scanNow', { ...S.meta.scanNow, link }), link ? 'Link saved.' : 'Link removed.');
     }
     if (act === 'scan-s8') attempt(Store.saveMeta('scan', { ...scan(), section8: t.checked }));
     if (act === 'scan-set') attempt(Store.saveMeta('scan', { ...scan(), [key]: n ?? '' }));

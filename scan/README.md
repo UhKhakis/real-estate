@@ -1,4 +1,6 @@
-# Weekly scan
+# Scan
+
+The same steps run every Monday and when the person asks for a scan from the dashboard's Scan page.
 
 1. Get the areas and limits: `NODE_USE_ENV_PROXY=1 node scan/scan.js areas`. Skip areas with `on: false`.
 2. Search Zillow with the connector (`zillow_property_search`), one ZIP or a few small ones at a time (`"name": "77803, TX"`). Set `homeTypes` to singleFamily, multiFamily, condo and townhome, `salePrice.max` to 400000, and `exclude` to pending, underContract and contingent. Search up to $400,000 even if `maxPrice` is lower, so saved homes above it still get checked.
