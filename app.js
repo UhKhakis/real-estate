@@ -31,6 +31,11 @@
     }
     return zillow(`${h.address || ''} ${h.city || ''} TX ${h.zip || ''}`, 'Search Zillow');
   }
+  // Stays in the page while hidden, so it can appear as soon as a link is pasted.
+  function openListing(link) {
+    const url = (link || '').trim(), ok = /^https:\/\//.test(url);
+    return `<a class="btn" id="open-listing" target="_blank" rel="noopener noreferrer"${ok ? ` href="${esc(url)}"` : ' hidden'}>${/^https:\/\/(www\.)?zillow\.com\//.test(url) ? 'Open on Zillow' : 'Open listing'}</a>`;
+  }
   function zillow(place, label) {
     const q = place.replace(/[#&/,]/g, ' ').trim().replace(/\s+/g, '-');
     return `<a href="https://www.zillow.com/homes/${encodeURIComponent(q)}_rb/" target="_blank" rel="noopener noreferrer">${esc(label)}</a>`;
@@ -230,7 +235,7 @@
       <p class="sub">Yellow fields are yours to fill in. Results update as you type.</p>
       <div class="calc"><div><div id="lookup" data-for="${esc(S.mode + service())}">${lookupPanel()}</div>
         <div class="fields">${F('address', 'Address', { text: 'text', wide: true })}
-          ${F('link', 'Zillow or listing link', { text: 'url', wide: true, hint: 'Paste the page address. It must start with https://' })}
+          <div class="wide row linked">${F('link', 'Zillow or listing link', { text: 'url' })}${openListing(h.link)}<small>Paste the page address. It must start with https://</small></div>
           <label>Location<select class="fill" id="d-city" data-field="city">${options(CITIES, h.city)}</select><small>Sets the property tax rate</small></label>${F('zip', 'ZIP', { text: 'text' })}
           ${F('price', 'Asking price ($)')}${F('offer', 'Your offer ($)', { hint: 'Blank uses the asking price' })}${F('rent', 'Total rent per month ($)', { hint: 'All units together' })}
           ${F('sqft', 'Square feet', { hint: 'Sets the insurance estimate' })}${F('hoa', 'HOA per month ($)', { def: 0 })}${F('makeReady', 'Repairs before renting ($)', { def: a.makeReady })}</div>
@@ -525,6 +530,7 @@
   document.addEventListener('input', e => {
     const t = e.target, k = t.dataset.field;
     if (k) { ui.touched[k] = true; ui.draft[k] = t.type === 'number' ? (t.value === '' ? '' : Number(t.value)) : t.value; ui.dirty = true; results(); }
+    if (k === 'link') $('#open-listing').outerHTML = openListing(t.value);
     if (t.id === 'lookup-address') askText = t.value;
     if (t.id === 'q') { ui.q = t.value; ui.shown = 25; $('#homes-list').innerHTML = listRows(); }
   });

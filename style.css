@@ -81,3 +81,4 @@ summary{cursor:pointer;font-weight:700;padding:12px 0}
 .setup{padding-left:22px;max-width:68ch}.setup li{margin-bottom:8px}
 .link{all:unset;cursor:pointer;color:var(--link);text-decoration:underline;font-weight:600}.link:focus-visible{outline:3px solid var(--pass);outline-offset:2px}
 .checks{max-width:68ch;margin:14px 0;padding-left:22px}.checks li{margin-bottom:6px}
+.linked{align-items:flex-end}.linked>label{flex:1 1 220px}.linked>small{flex:1 0 100%;font-size:13px;margin-top:-6px}#open-listing[hidden]{display:none}
