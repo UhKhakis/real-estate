@@ -5,11 +5,12 @@ A small Cloudflare Worker between the app and [RentCast](https://developers.rent
 - **Who can use it**: only the signed-in owner. It checks the Firebase sign-in's signature, project, expiry and email.
 - **Cost guard**: each new address uses two RentCast requests (value and rent). It stops at `REQUEST_CAP`, 50 in any 31 days, because RentCast doesn't stop on its own and charges for extra requests. Requests made with the key anywhere else aren't counted.
 - **Repeats**: answers are kept for 30 days, so the same address again is free.
+- **Where the count lives**: in the owner's own Firebase data (`users/{uid}/lookups`), written with the owner's sign-in. Cloudflare needs no storage.
 
 ## Setup
 
-The app's Assumptions page has the steps. Cloudflare asks for two secrets, `RENTCAST_API_KEY` and `OWNER_EMAIL`. To change one later: Workers & Pages > rental-address-lookup > Settings > Variables and Secrets.
+`worker.js` is one file with nothing to install. In Cloudflare, create a Worker from the Hello World template, replace its code with `worker.js`, and add two secrets under Settings > Variables and Secrets: `RENTCAST_API_KEY` and `OWNER_EMAIL`. Open the Worker's link to check both are set, then paste it into the app's Assumptions page.
 
-The setup button copies this folder into a new repository in your GitHub account and deploys from that copy, so later changes here need copying there too.
+Changes here don't reach Cloudflare by themselves. Paste the new code in again.
 
 Test with `node --test` from the top folder.
